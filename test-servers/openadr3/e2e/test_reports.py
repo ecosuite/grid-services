@@ -2,25 +2,26 @@
 
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Iterator
 
 import pytest
 from support import Connection, simple, whole_seconds
 from test_common.e2e import parse_time, wait_for
 
 NODE_ID = 603
-SOURCE_ID = "/E2E/OADR3"
 
-# What the site measures: energy, growing by one watt-hour a second, and
-# constant power, from one stream.
-POINTS = [
-    {"point_id": "site-energy", "kind": "energy_real", "units": "Wh",
-     "source": {"node_id": NODE_ID, "source_id": SOURCE_ID, "property": "wattHours",
-                "property_class": "accumulating"}},
-    {"point_id": "site-power", "kind": "power_real", "units": "W",
-     "source": {"node_id": NODE_ID, "source_id": SOURCE_ID, "property": "watts",
-                "property_class": "instantaneous"}},
-]
+
+def points(source_id: str) -> list[dict[str, Any]]:
+    """What the site measures: energy, growing by one watt-hour a second,
+    and constant power, from one stream."""
+    return [
+        {"point_id": "site-energy", "kind": "energy_real", "units": "Wh",
+         "source": {"node_id": NODE_ID, "source_id": source_id, "property": "wattHours",
+                    "property_class": "accumulating"}},
+        {"point_id": "site-power", "kind": "power_real", "units": "W",
+         "source": {"node_id": NODE_ID, "source_id": source_id, "property": "watts",
+                    "property_class": "instantaneous"}},
+    ]
 
 USAGE = {"payloadType": "USAGE", "units": "KWH"}
 EACH_INTERVAL = {"startInterval": 0, "numIntervals": 1, "frequency": 1, "repeat": -1}
@@ -30,7 +31,7 @@ def now() -> datetime:
     return whole_seconds(datetime.now(timezone.utc))
 
 
-def seed_stream(solarnetwork, start: datetime, end: datetime) -> None:
+def seed_stream(solarnetwork, source_id: str, start: datetime, end: datetime) -> None:
     """A datum every second from `start` to `end`: energy growing by one
     watt-hour a second, and 100 W of power."""
     datums = []
@@ -39,11 +40,12 @@ def seed_stream(solarnetwork, start: datetime, end: datetime) -> None:
         datums.append({"created": at.isoformat().replace("+00:00", "Z"),
                        "wattHours": 1_000_000 + int(at.timestamp()), "watts": 100.0})
         at += timedelta(seconds=1)
-    solarnetwork.set_stream(NODE_ID, SOURCE_ID, datums)
+    solarnetwork.set_stream(NODE_ID, source_id, datums)
 
 
-def seed_around_now(solarnetwork) -> None:
-    seed_stream(solarnetwork, now() - timedelta(minutes=15), now() + timedelta(minutes=5))
+def seed_around_now(solarnetwork, source_id: str) -> None:
+    seed_stream(solarnetwork, source_id, now() - timedelta(minutes=15),
+                now() + timedelta(minutes=5))
 
 
 def payloads(interval: dict[str, Any]) -> dict[str, list]:
@@ -51,7 +53,17 @@ def payloads(interval: dict[str, Any]) -> dict[str, list]:
 
 
 @pytest.fixture
-def credentialed(make_connection, program, solarnetwork) -> Connection:
+def stream(solarnetwork) -> Iterator[str]:
+    """The source id of this test's own SolarNetwork stream, so that tests
+    against a shared VTN never read each other's datums. Its datums go when
+    the test ends."""
+    source_id = f"/E2E/OADR3/{uuid.uuid4().hex[:8]}"
+    yield source_id
+    solarnetwork.set_stream(NODE_ID, source_id, [])
+
+
+@pytest.fixture
+def credentialed(make_connection, program, solarnetwork, stream) -> Connection:
     """A connection with a SolarNetwork token the fake accepts and the
     site's telemetry points, not yet registered, so a test can map report
     points first."""
@@ -60,7 +72,7 @@ def credentialed(make_connection, program, solarnetwork) -> Connection:
     solarnetwork.set_token(token, secret)
     connection: Connection = make_connection(program_name=program["programName"])
     connection.set_data_credential(solarnetwork.worker_facing_url, token, secret)
-    connection.add_points(POINTS)
+    connection.add_points(points(stream))
     return connection
 
 
@@ -80,8 +92,8 @@ def short_event(vtn, program: dict, descriptor: dict[str, Any], seconds: int = 4
                             duration=f"PT{seconds}S", reportDescriptors=[descriptor])
 
 
-def test_usage_is_reported_after_the_event(reporting, vtn, program, solarnetwork):
-    seed_around_now(solarnetwork)
+def test_usage_is_reported_after_the_event(reporting, vtn, program, solarnetwork, stream):
+    seed_around_now(solarnetwork, stream)
 
     event = short_event(vtn, program, USAGE)
 
@@ -117,15 +129,15 @@ def test_usage_is_reported_after_the_event(reporting, vtn, program, solarnetwork
         (0, "site-energy", "good"), (1, "site-energy", "good")]
     assert delivery["payload"][0]["value"] == pytest.approx(0.004)
     # The worker signed its SolarNetwork requests properly.
-    reads = [r for r in solarnetwork.requests() if r["query"].get("sourceId") == SOURCE_ID]
+    reads = [r for r in solarnetwork.requests() if r["query"].get("sourceId") == stream]
     assert reads and all(r["authorized"] for r in reads), reads
 
 
-def test_missing_data_is_reported_as_missing(reporting, vtn, program, solarnetwork):
+def test_missing_data_is_reported_as_missing(reporting, vtn, program, solarnetwork, stream):
     start = now()
     end = start + timedelta(seconds=8)
     # Nothing was measured during the event; datums resume after it.
-    seed_stream(solarnetwork, end + timedelta(seconds=1), end + timedelta(minutes=5))
+    seed_stream(solarnetwork, stream, end + timedelta(seconds=1), end + timedelta(minutes=5))
 
     event = short_event(vtn, program, USAGE, start=start)
 
@@ -139,8 +151,8 @@ def test_missing_data_is_reported_as_missing(reporting, vtn, program, solarnetwo
         (None, "no_value"), (None, "no_value")]
 
 
-def test_each_interval_is_reported_when_asked(reporting, vtn, program, solarnetwork):
-    seed_around_now(solarnetwork)
+def test_each_interval_is_reported_when_asked(reporting, vtn, program, solarnetwork, stream):
+    seed_around_now(solarnetwork, stream)
 
     event = short_event(vtn, program, {**USAGE, **EACH_INTERVAL})
 
@@ -156,8 +168,8 @@ def test_each_interval_is_reported_when_asked(reporting, vtn, program, solarnetw
     assert [r["sequence"] for r in rows] == [0, 1]
 
 
-def test_aggregate_report_uses_aggregated_report(reporting, vtn, program, solarnetwork):
-    seed_around_now(solarnetwork)
+def test_aggregate_report_uses_aggregated_report(reporting, vtn, program, solarnetwork, stream):
+    seed_around_now(solarnetwork, stream)
 
     event = short_event(vtn, program, {**USAGE, "aggregate": True})
 
@@ -165,10 +177,10 @@ def test_aggregate_report_uses_aggregated_report(reporting, vtn, program, solarn
     assert [r["resourceName"] for r in report["resources"]] == ["AGGREGATED_REPORT"]
 
 
-def test_demand_is_reported_in_kw(credentialed, vtn, program, solarnetwork):
+def test_demand_is_reported_in_kw(credentialed, vtn, program, solarnetwork, stream):
     credentialed.add_report_point("DEMAND", "site-power", resource_name="meter")
     credentialed.register()
-    seed_around_now(solarnetwork)
+    seed_around_now(solarnetwork, stream)
 
     event = short_event(vtn, program, {"payloadType": "DEMAND"})
 
@@ -197,7 +209,7 @@ def test_forecast_request_is_skipped(registered, vtn, program):
 def test_report_points_without_a_credential_are_an_invalid_configuration(make_connection,
                                                                          program):
     connection: Connection = make_connection(program_name=program["programName"])
-    connection.add_points(POINTS)
+    connection.add_points(points("/E2E/OADR3/unread"))
     connection.add_report_point("USAGE", "site-energy")
 
     state = connection.wait_for_state(lambda s: s["config_error"] is not None,
@@ -206,8 +218,8 @@ def test_report_points_without_a_credential_are_an_invalid_configuration(make_co
     assert connection.health() == "invalid_config"
 
 
-def test_lost_report_answer_is_not_posted_twice(reporting, vtn, program, solarnetwork):
-    seed_around_now(solarnetwork)
+def test_lost_report_answer_is_not_posted_twice(reporting, vtn, program, solarnetwork, stream):
+    seed_around_now(solarnetwork, stream)
     # The VTN stores the report, but its answer is lost.
     vtn.add_fault(503, reporting.oauth_client_id, method="POST", path="/reports", after=True)
 
@@ -234,8 +246,8 @@ def test_lost_report_answer_is_not_posted_twice(reporting, vtn, program, solarne
     assert (delivery["status"], delivery["response_code"]) == ("failed", "503")
 
 
-def test_reports_survive_re_registration(reporting, vtn, program, solarnetwork):
-    seed_around_now(solarnetwork)
+def test_reports_survive_re_registration(reporting, vtn, program, solarnetwork, stream):
+    seed_around_now(solarnetwork, stream)
     event = short_event(vtn, program, USAGE, seconds=8)
     pending = reporting.wait_for_report(lambda r: r["program_event_id"] == event["id"],
                                         "the planned report")

@@ -10,8 +10,8 @@
 
 The fixtures every suite shares come from `test_common.fixtures`.
 
-Each test creates its own OAuth client, program, VEN and connection and
-removes them afterwards, sets only its own client's switches, and names its
+Each test creates its own OAuth client, program, VEN, connection and
+SolarNetwork stream and removes them afterwards, sets only its own client's switches, and names its
 client in every fault, so the suite is safe against a database, worker and
 VTN that others use.
 """
