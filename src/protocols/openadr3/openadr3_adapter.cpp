@@ -528,14 +528,17 @@ void Openadr3Adapter::endEvent(const KnownEvent &event, ProgramStatus status,
 void Openadr3Adapter::process(const std::string &id, const json &item,
                               PollState &state, ProgramEventSink &sink) {
   const auto hash = contentHash(item, state.context);
-  if (const auto refused = ignored_.find(id);
-      refused != ignored_.end() && refused->second == hash) {
-    return;
-  }
   const auto entry = state.index.find(id);
   const EventIndexEntry *indexed =
       entry == state.index.end() ? nullptr : &entry->second;
-  if (indexed != nullptr && isUnchanged(*indexed, hash, state.now)) {
+  if (indexed == nullptr) {
+    // Only a new event's refusals are remembered here; a stored one's are
+    // in the index.
+    if (const auto refused = ignored_.find(id);
+        refused != ignored_.end() && refused->second == hash) {
+      return;
+    }
+  } else if (isUnchanged(*indexed, hash, state.now)) {
     return;
   }
   const auto known =
@@ -608,6 +611,7 @@ void Openadr3Adapter::process(const std::string &id, const json &item,
   if (!update.changed) {
     return;
   }
+  ignored_.erase(id);
   store_.recordEventDetail(update.event.id, normalized.detail);
   state.index[id] = {update.event.id, normalized.event.status, hash,
                      normalized.detail.endsAt, false};

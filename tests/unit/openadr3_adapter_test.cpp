@@ -834,6 +834,29 @@ TEST_F(Openadr3AdapterTest, RefusedNewEventIsNotStoredAndLoggedOnce) {
   EXPECT_EQ(activity().size(), 2u);
 }
 
+TEST_F(Openadr3AdapterTest, RefusedVersionOfAStoredEventEndsItAfterAll) {
+  registerAdapter();
+  const auto refused = fixtures::event(
+      "event-1", "2026-12-08T11:00:00Z", "PT1H",
+      {fixtures::interval(0, {fixtures::payload("SIMPLE", {1}),
+                              fixtures::payload("PRICE", {0.3})})});
+  poll({refused});
+  ASSERT_FALSE(stored("event-1"));
+  poll({upcoming()});
+  ASSERT_EQ(stored("event-1")->status, ProgramStatus::Pending);
+
+  // The utility goes back to the version refused when the event was new.
+  const auto result = poll({refused});
+
+  EXPECT_EQ(result.summary,
+            "Received events from the program (1 changed, 0 ignored)");
+  EXPECT_EQ(stored("event-1")->status, ProgramStatus::Cancelled);
+  EXPECT_TRUE(detail("event-1").refused);
+  EXPECT_TRUE(logged("Event event-1 was changed by the program in a way this "
+                     "connection cannot act on (PRICE is not accepted by "
+                     "this connection); it is no longer acted on"));
+}
+
 TEST_F(Openadr3AdapterTest, RefusedModificationEndsKnownEvent) {
   registerAdapter();
   poll({upcoming()});
