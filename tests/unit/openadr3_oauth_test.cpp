@@ -83,6 +83,22 @@ TEST(Openadr3OAuth, RedactsSecretAndToken) {
   EXPECT_EQ(json::parse(redactTokenResponse(R"({"error": "invalid_client"})")),
             json::parse(R"({"error": "invalid_client"})"));
   EXPECT_EQ(redactTokenResponse("<html>busy</html>"), "<html>busy</html>");
+
+  // Tokens in other shapes are redacted too.
+  const auto nested = redactTokenResponse(
+      R"({"data": {"access_token": "tok-123"}, "id_token": "id-789",
+          "list": [{"refresh_token": "ref-456"}]})");
+  EXPECT_EQ(json::parse(nested),
+            json::parse(R"({"data": {"access_token": "[redacted]"},
+                            "id_token": "[redacted]",
+                            "list": [{"refresh_token": "[redacted]"}]})"));
+  EXPECT_EQ(redactTokenResponse(R"([{"access_token": "tok-123"}])"),
+            R"([{"access_token":"[redacted]"}])");
+  const std::string trailing =
+      R"({"access_token": "tok-123", "token_type": "Bearer"}<!-- proxy -->)";
+  EXPECT_EQ(redactTokenResponse(trailing),
+            "[" + std::to_string(trailing.size()) +
+                " bytes that are not JSON, withheld]");
 }
 
 TEST(Openadr3OAuth, ParsesTokenWithAndWithoutExpiry) {

@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
+#include <iterator>
+#include <string>
 
 #include <nlohmann/json.hpp>
 
@@ -28,6 +30,27 @@ tokenRequestFields(const ClientCredentials &credentials) {
     fields.emplace_back("scope", *credentials.scope);
   }
   return fields;
+}
+
+constexpr const char *tokenMembers[] = {"access_token", "refresh_token",
+                                        "id_token"};
+
+// Redacts the token members of `value` and of everything within it.
+void redactTokens(nlohmann::json &value) {
+  if (value.is_object()) {
+    for (auto &[name, member] : value.items()) {
+      if (std::find(std::begin(tokenMembers), std::end(tokenMembers), name) !=
+          std::end(tokenMembers)) {
+        member = redacted;
+      } else {
+        redactTokens(member);
+      }
+    }
+  } else if (value.is_array()) {
+    for (auto &element : value) {
+      redactTokens(element);
+    }
+  }
 }
 
 } // namespace
@@ -119,14 +142,17 @@ AccessToken parseTokenResponse(const std::string &body, Timestamp now) {
 
 std::string redactTokenResponse(const std::string &body) {
   auto response = nlohmann::json::parse(body, nullptr, false);
-  if (!response.is_object()) {
+  if (response.is_discarded()) {
+    // Not JSON, such as an error page, unless it mentions a token.
+    for (const char *secret : tokenMembers) {
+      if (body.find(secret) != std::string::npos) {
+        return "[" + std::to_string(body.size()) +
+               " bytes that are not JSON, withheld]";
+      }
+    }
     return body;
   }
-  for (const char *secret : {"access_token", "refresh_token"}) {
-    if (response.contains(secret)) {
-      response[secret] = redacted;
-    }
-  }
+  redactTokens(response);
   return response.dump();
 }
 

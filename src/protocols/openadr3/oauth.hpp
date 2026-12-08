@@ -54,9 +54,10 @@ std::string redactedTokenRequestBody(const ClientCredentials &credentials);
 // expires_in that is not a positive integer gives defaultTokenLifetime.
 AccessToken parseTokenResponse(const std::string &body, Timestamp now);
 
-// The token endpoint's answer with its access_token and refresh_token
-// replaced by "[redacted]", for the exchange record. A body that is not a
-// JSON object is returned as it is.
+// The token endpoint's answer with its access_token, refresh_token and
+// id_token members, at any depth, replaced by "[redacted]", for the exchange
+// record. A body that is not JSON is returned as it is, unless it names one
+// of those members, when only its size is given.
 std::string redactTokenResponse(const std::string &body);
 
 } // namespace grid_services::openadr3
