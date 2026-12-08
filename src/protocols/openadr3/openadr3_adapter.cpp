@@ -457,10 +457,11 @@ Openadr3Adapter::syncEvents(const Listing &listing, ProgramEventSink &sink) {
       body = client_.get("/events/" + id);
     } catch (const NotFound &) {
       const auto status = endedStatus(end, state.now);
-      sink.eventEnded(open, status);
+      // Reports first: an event that has ended is not looked at again.
       if (status == ProgramStatus::Cancelled) {
         store_.cancelPendingReports(open.id, "the program withdrew the event");
       }
+      sink.eventEnded(open, status);
       ++state.changed;
       continue;
     }
@@ -520,8 +521,9 @@ Openadr3Adapter::syncEvents(const Listing &listing, ProgramEventSink &sink) {
 void Openadr3Adapter::endEvent(const KnownEvent &event, ProgramStatus status,
                                const std::string &reportsMessage,
                                PollState &state, ProgramEventSink &sink) {
-  sink.eventEnded(event, status);
+  // Reports first: an event that has ended is not looked at again.
   store_.cancelPendingReports(event.id, reportsMessage);
+  sink.eventEnded(event, status);
   ++state.changed;
 }
 
@@ -615,9 +617,6 @@ void Openadr3Adapter::process(const std::string &id, const json &item,
     return;
   }
   ignored_.erase(id);
-  store_.recordEventDetail(update.event.id, normalized.detail);
-  state.index[id] = {update.event.id, normalized.event.status, hash,
-                     normalized.detail.endsAt, false};
 
   const auto plan = planReports(
       update.event.id, normalized.parsed, normalized.intervals,
@@ -625,6 +624,10 @@ void Openadr3Adapter::process(const std::string &id, const json &item,
       state.now, std::chrono::duration_cast<std::chrono::seconds>(
                      options_.reportGiveUp));
   store_.planReports(update.event.id, plan);
+  // The hash last: once it is recorded, this version is not handled again.
+  store_.recordEventDetail(update.event.id, normalized.detail);
+  state.index[id] = {update.event.id, normalized.event.status, hash,
+                     normalized.detail.endsAt, false};
   const auto skipped = std::count_if(
       plan.begin(), plan.end(), [](const PlannedReport &report) {
         return report.status == ReportStatus::Skipped;

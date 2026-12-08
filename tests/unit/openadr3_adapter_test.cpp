@@ -930,6 +930,54 @@ TEST_F(Openadr3AdapterTest, RefusalInterruptedBeforeTheEventEndsIsFinished) {
   EXPECT_TRUE(logged("Event withdrawn by the program"));
 }
 
+TEST_F(Openadr3AdapterTest, ReportsArePlannedAfterAnInterruptedPoll) {
+  registerAdapter();
+  auto event = upcoming();
+  event["reportDescriptors"] = json::array({{{"payloadType", "USAGE"}}});
+
+  store->failOnce = {"planReports"};
+  list(events, {event});
+  EXPECT_EQ(failure([&] { adapter->poll(*sink); }).kind(),
+            AdapterError::Kind::Transient);
+  ASSERT_TRUE(db->openadr3ReportsFor(connection).empty());
+
+  poll({event});
+
+  const auto reports = db->openadr3ReportsFor(connection);
+  ASSERT_EQ(reports.size(), 1u);
+  EXPECT_EQ(reports[0].status, ReportStatus::Skipped);
+  EXPECT_TRUE(logged("Event event-1 asks for 1 report(s) this connection "
+                     "will not send"));
+  EXPECT_FALSE(poll({event}).summary);
+}
+
+TEST_F(Openadr3AdapterTest, WithdrawalInterruptedBeforeReportsIsFinished) {
+  registerAdapter();
+  poll({upcoming()});
+  PlannedReport report;
+  report.eventId = stored("event-1")->id;
+  report.programId = "program-1";
+  report.programEventId = "event-1";
+  report.reportName = "event-1-d0-r0";
+  report.payloadType = "USAGE";
+  report.readingType = "DIRECT_READ";
+  report.readyAt = start + 3h;
+  report.dueAt = report.readyAt;
+  store->planReports(report.eventId, {report});
+  rest->on(eventKey("event-1"), notFound(), 404);
+
+  store->failOnce = {"cancelPendingReports"};
+  EXPECT_EQ(failure([&] { poll({}); }).kind(), AdapterError::Kind::Transient);
+
+  poll({});
+
+  EXPECT_EQ(stored("event-1")->status, ProgramStatus::Cancelled);
+  const auto reports = db->openadr3ReportsFor(connection);
+  ASSERT_EQ(reports.size(), 1u);
+  EXPECT_EQ(reports[0].status, ReportStatus::Cancelled);
+  EXPECT_EQ(reports[0].message, "the program withdrew the event");
+}
+
 TEST_F(Openadr3AdapterTest, ExpiredHistoryIsSilent) {
   registerAdapter();
   const auto before = activity();
