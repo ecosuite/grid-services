@@ -96,7 +96,8 @@ using Normalization = std::variant<Normalized, Refusal, NotForUs, Expired>;
 // then the payloads. Payloads are refused, not guessed at: an event with a
 // supported payload type the connection does not accept, an accepted type
 // that is missing from an interval or invalid, or no accepted type at all is
-// refused. Types the worker does not support are listed as ignored.
+// refused. Types the worker does not support are listed as ignored. The
+// README's assumptions A5 to A9 and A13 give the rules.
 //
 // The modification number is left at 0 for the caller to set.
 Normalization normalizeEvent(const Event &event, const Program &program,
