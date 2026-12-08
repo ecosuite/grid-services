@@ -23,10 +23,12 @@ supplies the telemetry that grid-services reports back.
 | --- | --- | --- |
 | [OpenADR 2.0b](src/protocols/openadr2b/README.md) | Virtual end node (VEN) | Simple HTTP pull. Events, opt in and out, and telemetry and history reports |
 | [CSIP-AUS](src/protocols/csipaus/README.md) v1.1a and v1.2 | IEEE 2030.5 utility client | Registration, dynamic operating envelopes with program primacy, DER capability, settings and status, and readings |
-| OpenADR 3.0 | Virtual end node (VEN) | In testing |
+| [OpenADR 3.0.1](src/protocols/openadr3/README.md) | Virtual end node (VEN), polling | In testing |
 
 These run on the client side: the worker connects to a program's server and
-is not one itself. We test CSIP-AUS against ANU's
+is not one itself. OpenADR 3 is JSON over HTTPS with an OAuth 2.0 token, and
+the worker polls for events rather than taking webhooks, as it does for
+2.0b. We test CSIP-AUS against ANU's
 [CACTUS](test-servers/cactus/README.md) conformance harness.
 
 A protocol is an adapter in `src/protocols`, with its own tables. The
@@ -44,8 +46,10 @@ The worker stops at "event written to the database". Deciding what a site
 does about an event, and telling the site to do it, is Ecosuite's job.
 
 Each enabled connection gets its own runner thread, which polls at the rate
-the program asks for. That is the VTN's poll interval for OpenADR, and each
-resource's `pollRate` for CSIP-AUS, 900 seconds when the server gives none.
+the program asks for. That is the VTN's poll interval for OpenADR 2.0b, and
+each resource's `pollRate` for CSIP-AUS, 900 seconds when the server gives
+none. OpenADR 3 gives no interval, so openadr3 connections poll every
+`poll_interval_seconds`, or 30 seconds, with jitter.
 
 ## Security
 
@@ -53,15 +57,20 @@ resource's `pollRate` for CSIP-AUS, 900 seconds when the server gives none.
   and the API reaches it only through the database.
 - **TLS 1.2 or newer**, with the cipher suites each standard asks for:
   `ECDHE-ECDSA-AES128-CCM8` for IEEE 2030.5, and the OpenADR 2.0b profile's
-  AES-128 SHA-256 suites.
+  AES-128 SHA-256 suites. OpenADR 3 names none, so it gets libcurl's
+  defaults.
 - **X.509 certificates in both directions.** The server's certificate is
   checked against the CA you give each connection. The worker presents a
   client certificate, which CSIP-AUS requires and OpenADR allows. A
   CSIP-AUS device's identity, its LFDI, is derived from that certificate.
-- **Secrets are sealed at rest.** Client keys and SolarNetwork tokens are
-  encrypted with the worker's public key (libsodium `crypto_box_seal`)
-  before they reach the database. Only the worker can open them, so the API
-  and a database backup can't.
+- **OAuth 2.0 for OpenADR 3.** The worker fetches a token with the
+  connection's client credentials and sends it on every request. A client
+  certificate can still be added, and is presented to the token endpoint
+  too. Neither the secret nor a token is ever written to the audit trail.
+- **Secrets are sealed at rest.** Client keys, OAuth client secrets and
+  SolarNetwork tokens are encrypted with the worker's public key (libsodium
+  `crypto_box_seal`) before they reach the database. Only the worker can
+  open them, so the API and a database backup can't.
 - **Least privilege.** The API logs in as its own Postgres role, with
   [grants](#deploying) on only the tables it uses.
 - **An audit trail.** The `activity` table records who did what to each
@@ -84,7 +93,10 @@ resource's `pollRate` for CSIP-AUS, 900 seconds when the server gives none.
   the stored controls keep running, then the program's defaults.
 - **Bad data is refused, not guessed at.** The worker rejects an event it
   can't act on, and any CSIP-AUS document it doesn't fully understand,
-  because skipping part of one could hide a limit.
+  because skipping part of one could hide a limit. OpenADR 3 events are
+  treated the same way. The one exception is a payload type the worker
+  doesn't support at all, such as GHG, which is listed and kept but not acted
+  on.
 
 ## Running it locally
 
@@ -93,15 +105,20 @@ You need Docker. From the repository root:
 ```sh
 docker compose up --build                                            # Postgres, migrations, worker and test servers
 docker compose --profile test run --rm test                          # unit and integration tests
-TEST_VTN_REPORT_SECONDS=5 docker compose --profile e2e run --rm e2e  # OpenADR end-to-end tests
+TEST_VTN_REPORT_SECONDS=5 docker compose --profile e2e run --rm e2e  # OpenADR 2.0b end-to-end tests
+docker compose --profile e2e run --rm e2e-openadr3                   # OpenADR 3 end-to-end tests
 docker compose run --rm worker grid-services keygen                  # a new worker key pair
 ```
 
 | Service | Address |
 | --- | --- |
 | Postgres | `127.0.0.1:5433`. Database, user and password are all `grid_services` |
-| OpenADR test VTN | <http://127.0.0.1:8080> |
+| OpenADR 2.0b test VTN | <http://127.0.0.1:8080> |
 | CSIP-AUS test server | <http://127.0.0.1:8081> |
+| OpenADR 3 test VTN (`test-openadr3`) | <http://127.0.0.1:8082> |
+
+The compose worker sends OpenADR 3 reports 2 seconds after the data is in,
+rather than 20, so the end-to-end tests stay short.
 
 The integration tests drop the schema in `GRID_SERVICES_TEST_DATABASE_URL`,
 so never point that at a real database.
@@ -115,6 +132,7 @@ so never point that at a real database.
 | `GRID_SERVICES_WORKER_ID` | Recorded in `connection_state.worker_id`. Defaults to the hostname |
 | `GRID_SERVICES_LOG_LEVEL` | `trace`, `debug`, `info`, `warn` or `error` |
 | `GRID_SERVICES_CSIPAUS_PEN` | Your IANA Private Enterprise Number, used in CSIP-AUS reading mRIDs. Defaults to 0 |
+| `GRID_SERVICES_OPENADR3_REPORT_SETTLE_SECONDS` | How long after a reported interval ends an OpenADR 3 report is sent, 0 to 3600. Defaults to 20 |
 
 ## Using the database
 
@@ -127,8 +145,9 @@ To set up and run a connection:
 1. Insert the connection and its protocol settings in one transaction.
    `site_id` is Ecosuite's site id and the key everything joins on.
    `site_code` is only for display, because codes repeat across projects.
-2. Seal client keys and SolarNetwork secrets with the worker's public key,
-   as base64. `grid-services seal PUBLIC_KEY < key.pem` does it for you.
+2. Seal client keys, OAuth client secrets and SolarNetwork secrets with the
+   worker's public key, as base64. `grid-services seal PUBLIC_KEY < key.pem`
+   does it for you.
 3. Send a command by inserting into `connection_commands`: `register`,
    `unregister`, `test`, `pause`, `resume`, `opt_out`, `opt_in` or
    `reload_config`. Wait for the result by listening or polling. A command
@@ -151,7 +170,7 @@ payload is a single id:
 | `grid_services_command_results` | A command finished |
 | `grid_services_events` | An event changed or was deleted |
 | `grid_services_health` | A connection's health may have changed |
-| `grid_services_reports` | A report request started or ended, or a report was sent |
+| `grid_services_reports` | A report request started or ended, a report was sent, or an OpenADR 3 report was planned or changed status |
 | `grid_services_limits` | A CSIP-AUS connection's caps changed |
 
 Notifications aren't queued, so read the tables once after you connect.
@@ -184,11 +203,12 @@ For each environment, once:
    GRANT USAGE ON SCHEMA public TO ecosuite_api;
    GRANT SELECT, INSERT, UPDATE, DELETE ON connections, client_credentials, openadr2b_connections,
        csipaus_connections, telemetry_points, openadr2b_report_offers, connection_data_credentials,
-       csipaus_der, csipaus_readings, events TO ecosuite_api;
+       csipaus_der, csipaus_readings, openadr3_connections, openadr3_report_points, events
+       TO ecosuite_api;
    GRANT SELECT, INSERT ON connection_commands, activity TO ecosuite_api;
    GRANT SELECT ON connection_state, connection_health, event_state, event_responses,
-       csipaus_events, csipaus_limits, openadr2b_report_requests, report_deliveries
-       TO ecosuite_api;
+       csipaus_events, csipaus_limits, openadr2b_report_requests, openadr3_events,
+       openadr3_reports, report_deliveries TO ecosuite_api;
    GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO ecosuite_api;
    ```
 
@@ -204,7 +224,7 @@ For each environment, once:
 | `src/datum`, `src/crypto` | The SolarNetwork reader, and sealed secrets |
 | `db/migrations` | The schema, as dbmate migrations |
 | `tests` | Unit tests with an in-memory store, and the Postgres integration tests |
-| `test-servers` | A test server for each protocol, the end-to-end suites, and the CACTUS harness |
+| `test-servers` | A test server for each protocol (`openadr2b`, `openadr3`, `csipaus`), the end-to-end suites, and the CACTUS harness |
 | `vendor` | EPRI's liboadr, the IEEE 2030.5 and CSIP-AUS bindings, and the CodeSynthesis XSD runtime. We maintain all of it ourselves |
 
 CI runs the unit, integration and end-to-end tests on every push and pull
