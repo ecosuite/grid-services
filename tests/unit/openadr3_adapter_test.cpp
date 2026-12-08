@@ -359,6 +359,30 @@ TEST_F(Openadr3AdapterTest, ResumeReturnsNothingWhenProgramIsGone) {
             AdapterError::Kind::Transient);
 }
 
+TEST_F(Openadr3AdapterTest, ResumeKeepsRegistrationUnlessListingShowsItGone) {
+  ConnectionState state;
+  state.registration = Registration::Registered;
+  state.registrationId = "ven-1";
+
+  // A VTN that ignores skip repeats its first page.
+  list(programs, {fixtures::program("program-2", "another-program")});
+  list(programs, {fixtures::program("program-2", "another-program")});
+  const auto error = failure([&] { adapter->resume(state, *sink); });
+  EXPECT_EQ(error.kind(), AdapterError::Kind::Transient);
+  EXPECT_STREQ(error.what(),
+               "program \"site-program\" is not in the VTN's program list, "
+               "which could not be read completely (the VTN repeated a "
+               "page)");
+
+  // A program deleted between pages shifted ours past the listing.
+  list(programs, {fixtures::program("program-2", "another-program")});
+  list(programs, {});
+  list(programs, {fixtures::program()});
+  const auto info = adapter->resume(state, *sink);
+  ASSERT_TRUE(info);
+  EXPECT_EQ(info->registrationId, "ven-1");
+}
+
 TEST_F(Openadr3AdapterTest, TestReportsRegistrationWithoutCreating) {
   list(programs, {fixtures::program()});
   auto result = adapter->test(*sink);

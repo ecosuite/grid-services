@@ -340,7 +340,9 @@ contract for 3.0.1 wins over the 3.0.0 Definition where they disagree.
   still confirmed one by one, at most 20 per poll.
 - **A VTN that ignores `skip`** repeats its first page. The worker notes
   this once per process, and the `test` command says so. Open events
-  beyond the first page are confirmed one by one.
+  beyond the first page are confirmed one by one. A restarted worker that
+  can't find the program in such a list retries rather than dropping the
+  registration.
 - **The test VTN applies the same AND rule for targets as the worker**, so
   the end-to-end suite never meets a VTN that filters by OR. Tests that
   need the worker's own filter turn the test VTN's off for their client.

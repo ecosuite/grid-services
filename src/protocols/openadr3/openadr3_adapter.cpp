@@ -273,8 +273,21 @@ Openadr3Adapter::resume(const ConnectionState &state, ProgramEventSink &) {
     if (ven.venName != settings_.venName) {
       return std::nullopt;
     }
-    auto program = lookUpProgram();
+    // Only a complete listing shows the program is gone, and a program
+    // deleted between pages can shift it past one, so look twice.
+    Listing listing;
+    auto program = lookUpProgram(&listing);
+    if (!program && listing.complete) {
+      program = lookUpProgram(&listing);
+    }
     if (!program) {
+      if (!listing.complete) {
+        throw AdapterError::transient(
+            "program " + inQuotes(settings_.programName) +
+            " is not in the VTN's program list, which could not be read "
+            "completely (" +
+            listing.incompleteBecause.value_or("") + ")");
+      }
       return std::nullopt;
     }
     venId_ = *state.registrationId;
