@@ -108,14 +108,17 @@ jobs:
       # events, opt answers and reports, driven through the database and the
       # VTN's control API.
       - name: Run end-to-end tests
+        id: e2e_openadr2b
         run: docker compose --profile e2e run --rm e2e
         env:
           TEST_VTN_REPORT_SECONDS: 5
 
       # The same worker against the OpenADR 3 test VTN: OAuth tokens,
       # registration, events, paging and reports, each test with its own
-      # client and program.
+      # client and program. It runs even when the 2.0b suite failed, which it
+      # does not depend on, but not when anything before that failed.
       - name: Run OpenADR 3 end-to-end tests
+        if: ${{ !cancelled() && (success() || steps.e2e_openadr2b.outcome == 'failure') }}
         run: docker compose --profile e2e run --rm e2e-openadr3
 
       - name: Show worker and test VTN logs
