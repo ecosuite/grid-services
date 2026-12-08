@@ -103,11 +103,12 @@ active as time passes; `program_status` is what the program last said.
 
 An open event the VTN no longer lists is confirmed with
 `GET /events/{id}` before it ends. A 404 ends it: completed if its end has
-passed, cancelled otherwise. A 200 means it is still there, and it is
-handled as if listed, which closes the race in which a deletion between
-pages shifts an event past the worker, and it is completed once its end
-passes. At most 20 events are confirmed per poll and the rest wait for the
-next one; those not confirmed lately go first.
+passed, cancelled otherwise. So does a 403 even with a fresh token, as the
+VTN no longer lets the VEN see the event. A 200 means it is still there,
+and it is handled as if listed, which closes the race in which a deletion
+between pages shifts an event past the worker, and it is completed once its
+end passes. At most 20 events are confirmed per poll and the rest wait for
+the next one; those not confirmed lately go first.
 
 An ended event that the VTN lists again is handled again and, if the worker
 can act on it, stored with the next modification number, which reopens it.
@@ -225,11 +226,11 @@ A report's `status` is:
 | `sent` | The VTN took it, or already had it (409) |
 | `failed` | The VTN refused it (400, 403 or 404), or it wasn't sent within 24 hours of its data being ready |
 | `skipped` | The connection can't send it. Planned again when the event or the report points change |
-| `cancelled` | Its event was withdrawn, moved to another program, stopped targeting the VEN or was changed into one the worker can't act on, or the connection now follows another program. Planned again if the event comes back |
+| `cancelled` | Its event was withdrawn, moved to another program, stopped targeting the VEN, is no longer shown to the VEN or was changed into one the worker can't act on, or the connection now follows another program. Planned again if the event comes back |
 
 Other failures are retried after a minute, doubling up to 15 minutes.
-When the VTN fails transiently (no answer, 429 or 5xx), the other reports
-due are not tried that round; they wait a minute.
+When the VTN fails transiently (no answer, 408, 425, 429 or 5xx), the
+other reports due are not tried that round; they wait a minute.
 Before each post the row is marked `outcome_unknown`. While that is set,
 the worker looks for the report on the VTN with `GET /reports` before
 posting it again, so a lost answer or a crash never sends it twice. Only
@@ -288,8 +289,8 @@ contract for 3.0.1 wins over the 3.0.0 Definition where they disagree.
 10. **A10 Changes.** The hash decides what changed, as under
     [Changes](#changes). `modificationDateTime` is recorded in
     `openadr3_events.vtn_modified_at` but never trusted.
-11. **A11 Removal.** Only a 404 from `GET /events/{id}` ends an open event
-    the VTN stopped listing.
+11. **A11 Removal.** Only a 404, or a 403 with a fresh token, from
+    `GET /events/{id}` ends an open event the VTN stopped listing.
 12. **A12 Status.** OpenADR 3 events have none. The worker gives one as
     under [Status](#status).
 13. **A13 History.** A new event that has already ended is not for acting

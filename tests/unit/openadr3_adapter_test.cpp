@@ -571,6 +571,27 @@ TEST_F(Openadr3AdapterTest, MissingEventIsConfirmedBeforeItEnds) {
   EXPECT_EQ(rest->count(eventKey("event-1")), 1u) << "it is no longer open";
 }
 
+TEST_F(Openadr3AdapterTest, MissingEventTheVtnNoLongerShowsEnds) {
+  registerAdapter();
+  poll({upcoming(), upcoming("event-2")});
+  // The VTN lists the program's events but refuses this one, even with a
+  // fresh token.
+  rest->on(eventKey("event-1"), fixtures::problem(403, "Forbidden"), 403);
+
+  const auto result = poll({upcoming("event-2")});
+
+  EXPECT_EQ(rest->count(eventKey("event-1")), 2u) << "once more, freshly";
+  EXPECT_EQ(stored("event-1")->status, ProgramStatus::Cancelled);
+  EXPECT_EQ(stored("event-2")->status, ProgramStatus::Pending);
+  EXPECT_EQ(result.summary,
+            "Received events from the program (1 changed, 0 ignored)");
+  EXPECT_TRUE(logged("Event event-1 is no longer shown to this VEN: "
+                     "GET /events/event-1 gave 403: Forbidden"));
+
+  EXPECT_FALSE(poll({upcoming("event-2")}).summary);
+  EXPECT_EQ(rest->count(eventKey("event-1")), 2u) << "it is no longer open";
+}
+
 TEST_F(Openadr3AdapterTest, EventSkippedByPagingRaceIsNotCancelled) {
   registerAdapter();
   poll({upcoming()});

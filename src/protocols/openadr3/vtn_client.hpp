@@ -67,8 +67,8 @@ struct Listing {
 // takeExchange; neither the secret nor a token is ever recorded.
 //
 // Errors are AdapterErrors: NotFound, Conflict, Forbidden and BadRequest
-// for those statuses, transient for 429, 5xx and an answer that is not
-// JSON, and permanent for refused credentials and other 4xx. Each message
+// for those statuses, transient for 408, 425, 429, 5xx and an answer that
+// is not JSON, and permanent for refused credentials and other 4xx. Each message
 // reads "<METHOD> <path> gave <status>", with what the problem body says.
 class VtnClient {
 public:

@@ -244,7 +244,7 @@ TEST_F(VtnClientTest, MapsStatuses) {
   EXPECT_STREQ(adapterError(conflict).what(),
                "GET /programs/program-1 gave 409");
 
-  for (const long status : {429L, 500L, 503L}) {
+  for (const long status : {408L, 425L, 429L, 500L, 503L}) {
     const auto busy = errorFor(status, "<html>busy</html>");
     EXPECT_EQ(adapterError(busy).kind(), AdapterError::Kind::Transient)
         << status;
@@ -308,7 +308,7 @@ TEST_F(VtnClientTest, TokenEndpointErrorsArePermanent) {
 }
 
 TEST_F(VtnClientTest, TokenEndpointOutageIsTransient) {
-  for (const long status : {429L, 500L, 503L}) {
+  for (const long status : {408L, 425L, 429L, 500L, 503L}) {
     rest->queue(token, response(status, problem("Unavailable", "restarting")));
     const auto error = failure([&] { client.get("/programs/program-1"); });
     EXPECT_EQ(error.kind(), AdapterError::Kind::Transient) << status;

@@ -53,6 +53,12 @@ std::string joined(const std::string &first, const std::string &second) {
   return text;
 }
 
+// Whether an error status says to try again later: a request timeout (408),
+// too early (425), too many requests (429), or a server error.
+bool retryable(long status) {
+  return status == 408 || status == 425 || status == 429 || status >= 500;
+}
+
 // What a problem body (RFC 7807) says: its title and detail.
 std::string problemText(const std::string &body) {
   const auto problem = json::parse(body, nullptr, false);
@@ -236,7 +242,7 @@ void VtnClient::refreshToken() {
   if (const auto problem = problemText(response.body); !problem.empty()) {
     message += ": " + problem;
   }
-  if (status == 429 || status >= 500) {
+  if (retryable(status)) {
     throw AdapterError::transient(message);
   }
   throw AdapterError::permanent(message);
@@ -311,7 +317,7 @@ json VtnClient::call(http::Method method, const std::string &path,
   default:
     break;
   }
-  if (status == 429 || status >= 500) {
+  if (retryable(status)) {
     throw AdapterError::transient(message);
   }
   throw AdapterError::permanent(message);

@@ -487,17 +487,31 @@ Openadr3Adapter::syncEvents(const Listing &listing, ProgramEventSink &sink) {
   for (std::size_t i = 0; i < confirming; ++i) {
     const auto &[open, end] = missing[i];
     const auto &id = open.programEventId;
+    const auto gone = [&](const std::string &reportsMessage) {
+      const auto status = endedStatus(end, state.now);
+      // Reports first: an event that has ended is not looked at again.
+      if (status == ProgramStatus::Cancelled) {
+        store_.cancelPendingReports(open.id, reportsMessage);
+      }
+      sink.eventEnded(open, status);
+      ++state.changed;
+    };
     json body;
     try {
       body = client_.get("/events/" + id);
     } catch (const NotFound &) {
-      const auto status = endedStatus(end, state.now);
-      // Reports first: an event that has ended is not looked at again.
-      if (status == ProgramStatus::Cancelled) {
-        store_.cancelPendingReports(open.id, "the program withdrew the event");
-      }
-      sink.eventEnded(open, status);
-      ++state.changed;
+      gone("the program withdrew the event");
+      continue;
+    } catch (const Forbidden &error) {
+      // The listing was read with the same token, so the VTN no longer lets
+      // this VEN see the event: like one that no longer targets it, it
+      // ends, rather than stopping the connection.
+      sink.activity({.category = ActivityCategory::Events,
+                     .message = "Event " + id +
+                                " is no longer shown to this VEN: " +
+                                error.what(),
+                     .eventId = open.id});
+      gone("the VTN no longer shows the event to this VEN");
       continue;
     }
     const auto programId = stringMember(body, "programID");
