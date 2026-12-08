@@ -75,11 +75,14 @@ def test_restart_resumes_registration(registered, vtn):
     registered.run("reload_config")
 
     # The restarted connection fetches a token and checks its ven and its
-    # program, rather than registering again, then polls.
-    vtn.wait_for_message(registered.oauth_client_id, "GET", "/events", after)
+    # program, rather than registering again, then polls. A poll of the old
+    # runner may come first; it has a token already, so the new runner's
+    # requests start at its token request.
+    token = vtn.wait_for_message(registered.oauth_client_id, "POST", "/auth/token", after)
+    vtn.wait_for_message(registered.oauth_client_id, "GET", "/events", token["seq"])
+    resumed = requests(vtn.messages(registered.oauth_client_id, after=token["seq"] - 1))
     sent = requests(vtn.messages(registered.oauth_client_id, after=after))
-    # A poll of the old runner may come first; it has a token already.
-    resumed = sent[sent.index(("POST", "/auth/token")):]
+    assert resumed[0] == ("POST", "/auth/token")
     assert ("GET", f"/vens/{registration_id}") in resumed
     assert ("GET", "/programs") in resumed
     assert ("POST", "/vens") not in sent
