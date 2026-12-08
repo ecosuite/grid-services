@@ -39,6 +39,33 @@ async def test_exchanges_are_logged_with_secrets_redacted(api, ven_client):
     assert "ven-secret" not in logged and token not in logged
 
 
+async def test_token_requests_that_are_not_forms_are_logged_without_secrets(api, http,
+                                                                            ven_client):
+    token_path = f"{BASE}/auth/token"
+    form = {"Content-Type": "application/x-www-form-urlencoded"}
+    # JSON, a form sent as plain text, a repeated parameter, and plain text
+    # that names no secret.
+    await http.post(token_path, json={"grant_type": "client_credentials", "client_id": "ven-1",
+                                      "client_secret": "ven-secret",
+                                      "nested": [{"Client_Secret": "ven-secret"}]})
+    await http.post(token_path, data=b"client_id=ven-1&client_secret=ven-secret",
+                    headers={"Content-Type": "text/plain"})
+    await http.post(token_path, data=b"client_id=ven-1&client%5Fsecret=ven-secret"
+                                     b"&client_id=ven-1", headers=form)
+    await http.post(token_path, data=b"grant_type=client_credentials",
+                    headers={"Content-Type": "text/plain"})
+
+    messages = await api.call("GET", "/messages")
+    assert [(m["path"], m["status"]) for m in messages] == [("/auth/token", 400)] * 4
+    assert [m["request"] for m in messages] == [
+        {"grant_type": "client_credentials", "client_id": "ven-1",
+         "client_secret": "[redacted]", "nested": [{"Client_Secret": "[redacted]"}]},
+        "[40 bytes that are not a form, withheld]",
+        "[58 bytes that are not a form, withheld]",
+        "grant_type=client_credentials"]
+    assert "ven-secret" not in json.dumps(messages)
+
+
 async def test_messages_filter_by_client_path_and_after(api, ven_client, bl_client):
     await ven_client.get("/programs")
     created = await bl_client.post("/programs", program(), status=201)

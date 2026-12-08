@@ -56,6 +56,8 @@ class Call:
     token: Token | None = None
     client: Client | None = None
     form: dict[str, str] | None = None
+    # A token request, whose body carries the client's secret.
+    token_request: bool = False
 
     def param(self, name: str) -> str:
         return self.request.match_info[name]
@@ -132,6 +134,7 @@ class OpenadrEndpoints:
         call = Call(request, request.path[len(self.vtn.base_path):], await request.read())
         form_error: auth.TokenError | None = None
         if handler == self.token:
+            call.token_request = True
             # A fault can name the client asking for a token.
             try:
                 call.form = auth.parse_form(request.content_type, call.raw)
@@ -197,6 +200,8 @@ class OpenadrEndpoints:
             return auth.redact_form(call.form)
         if not call.raw:
             return None
+        if call.token_request:
+            return auth.redact_unparsed(call.raw)
         try:
             return json.loads(call.raw)
         except (ValueError, UnicodeDecodeError):

@@ -11,9 +11,10 @@ security block names for the operation (403 otherwise).
 from __future__ import annotations
 
 import hmac
+import json
 import logging
 from typing import Any
-from urllib.parse import parse_qsl
+from urllib.parse import parse_qsl, unquote_plus
 
 from test_openadr3.model import Problem
 from test_openadr3.state import Client, Token, Vtn
@@ -74,6 +75,30 @@ def parse_form(content_type: str, raw: bytes) -> dict[str, str]:
 
 def redact_form(form: dict[str, str]) -> dict[str, str]:
     return {k: REDACTED if k == "client_secret" else v for k, v in form.items()}
+
+
+def redact_unparsed(raw: bytes) -> Any:
+    """What the log keeps of a token request that was not a form the VTN
+    accepts, such as JSON or a repeated parameter: JSON with every member
+    named like a secret redacted, at any depth, or other text unless it
+    names a secret, in which case only its length."""
+    try:
+        return _redact_secrets(json.loads(raw))
+    except (ValueError, UnicodeDecodeError):
+        pass
+    text = raw.decode(errors="replace")
+    if "secret" in unquote_plus(text).lower():
+        return f"[{len(raw)} bytes that are not a form, withheld]"
+    return text
+
+
+def _redact_secrets(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {k: REDACTED if "secret" in str(k).lower() else _redact_secrets(v)
+                for k, v in value.items()}
+    if isinstance(value, list):
+        return [_redact_secrets(v) for v in value]
+    return value
 
 
 def issue(vtn: Vtn, form: dict[str, str]) -> tuple[Token, Client]:
