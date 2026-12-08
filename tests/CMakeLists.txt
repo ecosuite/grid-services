@@ -23,7 +23,10 @@ add_executable(grid_services_tests
         unit/normalize_test.cpp
         unit/openadr2b_adapter_test.cpp
         unit/openadr2b_factory_test.cpp
+        unit/openadr3_model_test.cpp
+        unit/openadr3_oauth_test.cpp
         unit/openadr3_store_test.cpp
+        unit/openadr3_vtn_client_test.cpp
         unit/runner_test.cpp
         unit/sealed_box_test.cpp
         unit/snws2_test.cpp
@@ -33,8 +36,8 @@ add_executable(grid_services_tests
 target_include_directories(grid_services_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(grid_services_tests PRIVATE
         grid_services_core grid_services_store grid_services_supervisor grid_services_openadr2b
-        grid_services_crypto grid_services_csipaus grid_services_http grid_services_solarnetwork
-        GTest::gtest)
+        grid_services_crypto grid_services_csipaus grid_services_openadr3 grid_services_http
+        grid_services_solarnetwork GTest::gtest)
 target_compile_definitions(grid_services_tests PRIVATE
         GRID_SERVICES_MIGRATIONS_DIR="${PROJECT_SOURCE_DIR}/db/migrations"
         GRID_SERVICES_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
