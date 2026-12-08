@@ -24,8 +24,10 @@ struct Openadr3Options;
 // later due time, before it is posted. So a post whose answer is lost, to a
 // failure or a crash, is retried only after the VTN's reports show it does
 // not have it, and every row taken leaves sendDue no longer due, whatever
-// happens to it. A report is sent whatever the participation and the
-// event's opt: the VTN asked for the data.
+// happens to it. Once the VTN fails transiently, the rest of the batch is
+// put off untried, so that a VTN that does not answer holds the connection
+// up for one report, not a batch. A report is sent whatever the
+// participation and the event's opt: the VTN asked for the data.
 class Reporter {
 public:
   // How many rows one call sends at most.

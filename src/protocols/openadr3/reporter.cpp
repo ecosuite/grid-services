@@ -62,29 +62,48 @@ std::chrono::seconds Reporter::retryDelay(int attempts) const {
 void Reporter::sendDue(const Program &program, const std::string &venName,
                        ProgramEventSink &sink,
                        std::vector<std::string> &failures) {
-  const auto now = wallClock_();
-  for (const auto &row : store_.dueReports(now, batch)) {
+  const auto rows = store_.dueReports(wallClock_(), batch);
+  for (std::size_t i = 0; i < rows.size(); ++i) {
+    const auto &row = rows[i];
     // Each report's delivery carries only its own exchange.
     client_.takeExchange();
     bool posting = false;
+    bool transient = false;
     std::string why;
     try {
-      send(row, program, venName, now, posting, sink);
+      // The clock is read again for each row, as each may take a while.
+      send(row, program, venName, wallClock_(), posting, sink);
       continue;
     } catch (const AdapterError &error) {
       if (error.kind() == AdapterError::Kind::Stopped) {
         throw;
       }
       why = error.what();
+      transient = error.kind() == AdapterError::Kind::Transient;
     } catch (const std::exception &error) {
       why = error.what();
     }
     // Tried again later; once posted, only after the VTN is checked.
     const auto attempts = row.attempts + 1;
+    const auto failedAt = wallClock_();
     update(row, ReportStatus::Pending, attempts,
-           posting || row.outcomeUnknown, now + retryDelay(attempts),
+           posting || row.outcomeUnknown, failedAt + retryDelay(attempts),
            row.vtnReportId, "retrying: " + why);
     failures.push_back("report " + row.reportName + ": " + why);
+    if (transient) {
+      // The VTN is failing: the rest are not tried now, each waiting on it
+      // in turn, but after the shortest retry delay, so that a report the
+      // VTN fails on alone does not hold them back for longer.
+      for (auto held = rows.begin() + static_cast<std::ptrdiff_t>(i) + 1;
+           held != rows.end(); ++held) {
+        update(*held, ReportStatus::Pending, held->attempts,
+               held->outcomeUnknown, failedAt + retryDelay(1),
+               held->vtnReportId,
+               "held back, as report " + row.reportName +
+                   " could not be sent: " + why);
+      }
+      return;
+    }
   }
 }
 

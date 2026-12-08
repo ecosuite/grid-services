@@ -493,6 +493,56 @@ TEST_F(Openadr3ReporterTest, TransientFailureRetriesWithBackoff) {
       << "each retry first looks for the report on the VTN";
 }
 
+TEST_F(Openadr3ReporterTest, FailingVtnPutsOffTheRestOfTheBatch) {
+  planned(event({perInterval()}));
+  meterReadings();
+  ASSERT_EQ(rows().size(), 2u);
+  rest->queue(postReport,
+              {0, "", {}, AdapterError::transient("operation timed out")});
+  // The VTN takes 30 s not to answer.
+  beforeSend = [&](const http::Request &request) {
+    if (request.method == http::Method::Post &&
+        request.url == fixtures::base + "/reports") {
+      clock += 30s;
+    }
+  };
+  clock = ready;
+
+  const auto error = runDueWork();
+
+  ASSERT_TRUE(error);
+  EXPECT_EQ(error->kind(), AdapterError::Kind::Transient);
+  EXPECT_EQ(rest->count(postReport), 1u) << "the second is not tried";
+  const auto tried = row(0);
+  EXPECT_EQ(tried.attempts, 1);
+  EXPECT_TRUE(tried.outcomeUnknown);
+  EXPECT_EQ(tried.dueAt, ready + 30s + 60s) << "from when it failed";
+  const auto held = row(1);
+  EXPECT_EQ(held.status, ReportStatus::Pending);
+  EXPECT_EQ(held.attempts, 0);
+  EXPECT_FALSE(held.outcomeUnknown);
+  EXPECT_EQ(held.dueAt, ready + 30s + 60s);
+  EXPECT_EQ(held.message, "held back, as report event-1-d0-r0 could not be "
+                          "sent: operation timed out");
+  EXPECT_EQ(adapter->dueWorkIn(), 60s);
+
+  // A report the VTN fails on alone does not hold the others back longer
+  // than the shortest delay.
+  rest->queue(postReport,
+              {0, "", {}, AdapterError::transient("operation timed out")});
+  beforeSend = nullptr;
+  clock = ready + 90s;
+  EXPECT_TRUE(runDueWork());
+  EXPECT_EQ(row(0).attempts, 2);
+  EXPECT_EQ(row(0).dueAt, clock + 120s);
+  EXPECT_EQ(row(1).dueAt, clock + 60s);
+
+  clock += 60s;
+  EXPECT_FALSE(runDueWork());
+  EXPECT_EQ(row(1).status, ReportStatus::Sent);
+  EXPECT_EQ(row(0).status, ReportStatus::Pending);
+}
+
 TEST_F(Openadr3ReporterTest, OverdueReportFailsWithoutSending) {
   planned();
   meterReadings();

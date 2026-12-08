@@ -228,6 +228,8 @@ A report's `status` is:
 | `cancelled` | Its event was withdrawn, moved to another program, stopped targeting the VEN or was changed into one the worker can't act on, or the connection now follows another program. Planned again if the event comes back |
 
 Other failures are retried after a minute, doubling up to 15 minutes.
+When the VTN fails transiently (no answer, 429 or 5xx), the other reports
+due are not tried that round; they wait a minute.
 Before each post the row is marked `outcome_unknown`. While that is set,
 the worker looks for the report on the VTN with `GET /reports` before
 posting it again, so a lost answer or a crash never sends it twice. Only
