@@ -1,0 +1,285 @@
+#include "protocols/openadr3/reporter.hpp"
+
+#include <algorithm>
+#include <utility>
+
+#include "core/errors.hpp"
+#include "protocols/openadr3/openadr3_adapter.hpp"
+
+namespace grid_services::openadr3 {
+
+namespace {
+
+using json = nlohmann::json;
+
+// The status of the last answer in an exchange, if one came.
+std::optional<std::string> lastStatus(const json &exchange) {
+  if (!exchange.is_array()) {
+    return std::nullopt;
+  }
+  for (auto entry = exchange.rbegin(); entry != exchange.rend(); ++entry) {
+    if (!entry->is_object()) {
+      continue;
+    }
+    const auto status = entry->find("status");
+    if (entry->value("direction", "") == "from_program" &&
+        status != entry->end() && status->is_number_integer()) {
+      return std::to_string(status->get<long>());
+    }
+  }
+  return std::nullopt;
+}
+
+std::optional<std::string> objectId(const json &object) {
+  if (!object.is_object()) {
+    return std::nullopt;
+  }
+  const auto id = object.find("id");
+  if (id == object.end() || !id->is_string() ||
+      !isObjectId(id->get<std::string>())) {
+    return std::nullopt;
+  }
+  return id->get<std::string>();
+}
+
+} // namespace
+
+Reporter::Reporter(VtnClient &client, Openadr3Store &store,
+                   const ReportSetup &setup,
+                   const std::function<Timestamp()> &wallClock,
+                   const Openadr3Options &options)
+    : client_(client), store_(store), setup_(setup), wallClock_(wallClock),
+      options_(options) {}
+
+std::chrono::seconds Reporter::retryDelay(int attempts) const {
+  auto delay = options_.reportRetry;
+  for (int i = 1; i < attempts && delay < options_.reportRetryMax; ++i) {
+    delay *= 2;
+  }
+  return std::min(delay, options_.reportRetryMax);
+}
+
+void Reporter::sendDue(const Program &program, const std::string &venName,
+                       ProgramEventSink &sink,
+                       std::vector<std::string> &failures) {
+  const auto now = wallClock_();
+  for (const auto &row : store_.dueReports(now, batch)) {
+    // Each report's delivery carries only its own exchange.
+    client_.takeExchange();
+    bool posting = false;
+    std::string why;
+    try {
+      send(row, program, venName, now, posting, sink);
+      continue;
+    } catch (const AdapterError &error) {
+      if (error.kind() == AdapterError::Kind::Stopped) {
+        throw;
+      }
+      why = error.what();
+    } catch (const std::exception &error) {
+      why = error.what();
+    }
+    // Tried again later; once posted, only after the VTN is checked.
+    const auto attempts = row.attempts + 1;
+    update(row, ReportStatus::Pending, attempts,
+           posting || row.outcomeUnknown, now + retryDelay(attempts),
+           row.vtnReportId, "retrying: " + why);
+    failures.push_back("report " + row.reportName + ": " + why);
+  }
+}
+
+void Reporter::send(const ReportRow &row, const Program &program,
+                    const std::string &venName, Timestamp now, bool &posting,
+                    ProgramEventSink &sink) {
+  const auto *point =
+      findPoint(setup_.points, row.payloadType, row.readingType);
+  if (point == nullptr || !setup_.reader) {
+    // Skipped, not failed, so that adding the point back plans it again.
+    update(row, ReportStatus::Skipped, row.attempts, row.outcomeUnknown,
+           std::nullopt, row.vtnReportId,
+           "report point " + row.payloadType + "/" + row.readingType +
+               " is no longer configured");
+    return;
+  }
+  if (row.programId != program.id) {
+    update(row, ReportStatus::Cancelled, row.attempts, row.outcomeUnknown,
+           std::nullopt, row.vtnReportId,
+           "the connection now follows program " + program.id);
+    return;
+  }
+  const auto readyAt = row.readyAt.value_or(row.dueAt.value_or(now));
+  if (now > readyAt + options_.reportGiveUp) {
+    update(row, ReportStatus::Failed, row.attempts, row.outcomeUnknown,
+           std::nullopt, row.vtnReportId,
+           "gave up: not sent within " +
+               std::to_string(options_.reportGiveUp.count()) +
+               " h of the data being ready");
+    return;
+  }
+  if (row.intervals.empty()) {
+    update(row, ReportStatus::Failed, row.attempts, row.outcomeUnknown,
+           std::nullopt, row.vtnReportId, "the report covers no intervals");
+    return;
+  }
+  if (row.outcomeUnknown && foundOnVtn(row, venName)) {
+    return;
+  }
+
+  auto &reader = *setup_.reader;
+  const auto &source = point->point.source;
+  const auto &first = row.intervals.front();
+  const auto &last = row.intervals.back();
+  const auto from = first.start;
+  const auto to = last.start + std::chrono::seconds(last.durationSeconds);
+
+  ReportDelivery delivery;
+  delivery.report = row.reportName;
+  delivery.intervalStart = from;
+  delivery.intervalEnd = to;
+
+  // The stream's datums are all in once SolarNetwork has one at or after
+  // the end, as SolarNode uploads them in order.
+  bool arrived = false;
+  const auto recent = reader.describeMostRecent(source.nodeId,
+                                                source.sourceId);
+  try {
+    const auto latest = reader.mostRecent(source.nodeId, source.sourceId);
+    arrived = latest && latest->at >= to;
+    delivery.reads.push_back(readRecord(source.nodeId, source.sourceId,
+                                        "most_recent", recent,
+                                        latest ? 1u : 0u, std::nullopt));
+  } catch (const datum::DatumError &error) {
+    delivery.reads.push_back(readRecord(source.nodeId, source.sourceId,
+                                        "most_recent", recent, std::nullopt,
+                                        std::string(error.what())));
+  }
+  if (!arrived && now < readyAt + options_.reportDatumWait) {
+    update(row, ReportStatus::Pending, row.attempts, row.outcomeUnknown,
+           now + options_.reportRecheck, row.vtnReportId,
+           "waiting for datums");
+    return;
+  }
+
+  // Reaching back an interval lets a difference find the reading before
+  // the first.
+  const auto readFrom = from - std::chrono::seconds(first.durationSeconds);
+  const auto readTo = to + std::chrono::seconds(1);
+  std::optional<std::vector<datum::Datum>> datums;
+  const auto listed =
+      reader.describeList(source.nodeId, source.sourceId, readFrom, readTo);
+  try {
+    datums = reader.list(source.nodeId, source.sourceId, readFrom, readTo);
+    delivery.reads.push_back(readRecord(source.nodeId, source.sourceId,
+                                        "list", listed, datums->size(),
+                                        std::nullopt,
+                                        std::make_pair(from, to)));
+  } catch (const datum::DatumError &error) {
+    delivery.reads.push_back(readRecord(source.nodeId, source.sourceId,
+                                        "list", listed, std::nullopt,
+                                        std::string(error.what()),
+                                        std::make_pair(from, to)));
+  }
+
+  const auto resource =
+      row.aggregate ? std::string("AGGREGATED_REPORT") : point->resourceName;
+  std::vector<std::pair<ReportInterval, datum::Sample>> values;
+  for (const auto &interval : row.intervals) {
+    const auto start = interval.start;
+    const auto end = start + std::chrono::seconds(interval.durationSeconds);
+    auto sample =
+        datums ? datum::reduceWindow(*datums, source, start, end)
+               : datum::Sample{std::nullopt, datum::Quality::Unreadable};
+    if (sample.value) {
+      *sample.value *= point->factor;
+    }
+    const bool good =
+        sample.value.has_value() && sample.quality == datum::Quality::Good;
+    delivery.payload.push_back(
+        {{"rid", resource + "/" + row.payloadType},
+         {"point_id", point->point.pointId},
+         {"interval_id", interval.id},
+         {"dtstart", isoTime(start)},
+         {"duration_seconds", interval.durationSeconds},
+         {"value", good ? json(*sample.value) : json(nullptr)},
+         {"units", point->units},
+         {"quality", toString(sample.quality)},
+         {"source", sourceRecord(source)}});
+    values.emplace_back(interval, sample);
+  }
+  const auto body = reportBody(row, venName, values, *point);
+
+  // Marked first, so that a post whose answer is lost is looked for on the
+  // VTN before it is made again.
+  const auto attempts = row.attempts + 1;
+  update(row, ReportStatus::Pending, attempts, true,
+         now + retryDelay(attempts), row.vtnReportId, "sending");
+  posting = true;
+
+  const auto deliver = [&](bool ok, const std::string &message) {
+    delivery.ok = ok;
+    delivery.message = message;
+    delivery.exchange = client_.takeExchange();
+    delivery.responseCode = lastStatus(delivery.exchange);
+    sink.reportDelivered(delivery);
+  };
+  const auto failed = [&](const AdapterError &error) {
+    deliver(false, error.what());
+    update(row, ReportStatus::Failed, attempts, false, std::nullopt,
+           row.vtnReportId, std::string(error.what()));
+  };
+  json answer;
+  try {
+    answer = client_.post("/reports", body);
+  } catch (const Conflict &) {
+    const std::string already = "the VTN already has this report";
+    deliver(true, already);
+    update(row, ReportStatus::Sent, attempts, false, std::nullopt,
+           row.vtnReportId, already);
+    return;
+  } catch (const BadRequest &error) {
+    failed(error);
+    return;
+  } catch (const NotFound &error) {
+    failed(error);
+    return;
+  } catch (const Forbidden &error) {
+    failed(error);
+    return;
+  } catch (const AdapterError &error) {
+    if (error.kind() != AdapterError::Kind::Stopped) {
+      deliver(false, error.what());
+    }
+    throw;
+  } catch (const std::exception &error) {
+    deliver(false, error.what());
+    throw;
+  }
+  deliver(true, "");
+  update(row, ReportStatus::Sent, attempts, false, std::nullopt,
+         objectId(answer), std::nullopt);
+}
+
+bool Reporter::foundOnVtn(const ReportRow &row, const std::string &venName) {
+  const auto listing = client_.list(
+      "/reports", {{"eventID", row.programEventId}, {"clientName", venName}});
+  for (const auto &item : listing.items) {
+    const auto name = item.is_object() ? item.find("reportName") : item.end();
+    if (name != item.end() && name->is_string() &&
+        name->get<std::string>() == row.reportName) {
+      update(row, ReportStatus::Sent, row.attempts, false, std::nullopt,
+             objectId(item), "found on the VTN");
+      return true;
+    }
+  }
+  return false;
+}
+
+void Reporter::update(const ReportRow &row, ReportStatus status, int attempts,
+                      bool outcomeUnknown, std::optional<Timestamp> dueAt,
+                      std::optional<std::string> vtnReportId,
+                      std::optional<std::string> message) {
+  store_.updateReport(row.id, {status, attempts, outcomeUnknown, dueAt,
+                               std::move(vtnReportId), std::move(message)});
+}
+
+} // namespace grid_services::openadr3

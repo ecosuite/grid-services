@@ -29,6 +29,8 @@ add_executable(grid_services_tests
         unit/openadr3_model_test.cpp
         unit/openadr3_normalize_test.cpp
         unit/openadr3_oauth_test.cpp
+        unit/openadr3_reporter_test.cpp
+        unit/openadr3_reports_test.cpp
         unit/openadr3_store_test.cpp
         unit/openadr3_vtn_client_test.cpp
         unit/runner_test.cpp

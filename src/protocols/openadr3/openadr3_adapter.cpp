@@ -83,7 +83,8 @@ Openadr3Adapter::Openadr3Adapter(ConnectionConfig config,
                                  [] { return grid_services::now(); })),
       options_(options),
       client_(withoutTrailingSlashes(settings_.vtnUrl), std::move(credentials),
-              std::move(http), wallClock_) {}
+              std::move(http), wallClock_),
+      reporter_(client_, store_, reports_, wallClock_, options_) {}
 
 void Openadr3Adapter::begin() { client_.takeExchange(); }
 
@@ -631,13 +632,22 @@ void Openadr3Adapter::respond(const KnownEvent &, Opt, ProgramEventSink &) {
   // responseRequired false, so the runner never calls this.
 }
 
-void Openadr3Adapter::runDueWork(ProgramEventSink &) {
+void Openadr3Adapter::runDueWork(ProgramEventSink &sink) {
   if (!resumed()) {
     return;
   }
   guarded("reports", [&] {
     begin();
+    std::vector<std::string> failures;
+    reporter_.sendDue(*program_, settings_.venName, sink, failures);
     nextReportDue_ = store_.nextReportDue();
+    if (!failures.empty()) {
+      std::string joined;
+      for (const auto &failure : failures) {
+        joined += (joined.empty() ? "" : "; ") + failure;
+      }
+      throw AdapterError::transient(joined);
+    }
   });
 }
 

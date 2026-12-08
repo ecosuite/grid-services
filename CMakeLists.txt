@@ -173,6 +173,7 @@ add_library(grid_services_openadr3 STATIC
         src/protocols/openadr3/normalize.cpp
         src/protocols/openadr3/oauth.cpp
         src/protocols/openadr3/openadr3_adapter.cpp
+        src/protocols/openadr3/reporter.cpp
         src/protocols/openadr3/reports.cpp
         src/protocols/openadr3/vtn_client.cpp)
 target_link_libraries(grid_services_openadr3 PUBLIC

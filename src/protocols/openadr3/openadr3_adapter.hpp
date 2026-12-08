@@ -14,6 +14,7 @@
 #include "protocols/openadr3/model.hpp"
 #include "protocols/openadr3/normalize.hpp"
 #include "protocols/openadr3/oauth.hpp"
+#include "protocols/openadr3/reporter.hpp"
 #include "protocols/openadr3/reports.hpp"
 #include "protocols/openadr3/store.hpp"
 #include "protocols/openadr3/vtn_client.hpp"
@@ -59,6 +60,9 @@ struct Openadr3Options {
 // event the VTN no longer lists is confirmed with GET /events/{id} before it
 // ends. OpenADR 3 has no opt answers, so events are stored with
 // responseRequired false and opt changes stay local.
+//
+// The reports a stored event's report descriptors ask for are planned when
+// it is stored, and sent as due work by the Reporter.
 class Openadr3Adapter : public Adapter {
 public:
   // `wallClock` says when events start and end, and when tokens expire;
@@ -141,6 +145,7 @@ private:
   std::function<Timestamp()> wallClock_;
   Openadr3Options options_;
   VtnClient client_;
+  Reporter reporter_;
 
   // Set together by registering, resuming and polling, and cleared together
   // by forget().

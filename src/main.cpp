@@ -1,4 +1,6 @@
+#include <chrono>
 #include <csignal>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
@@ -39,6 +41,9 @@ environment:
   GRID_SERVICES_CSIPAUS_PEN   the IANA Private Enterprise Number that ends the
                               mRIDs made for CSIP-AUS readings, at most
                               99999999 (default: 0)
+  GRID_SERVICES_OPENADR3_REPORT_SETTLE_SECONDS
+                              how long after the intervals it covers end an
+                              OpenADR 3 report is due, 0 to 3600 (default: 20)
 )";
 }
 
@@ -114,8 +119,25 @@ int runWorker() {
   }
   adapters.add("csipaus", grid_services::csipaus::makeCsipausFactory(
                               opener.get(), csipausOptions));
-  adapters.add("openadr3",
-               grid_services::openadr3::makeOpenadr3Factory(opener.get()));
+  grid_services::openadr3::Openadr3Options openadr3Options;
+  if (const auto settle =
+          environment("GRID_SERVICES_OPENADR3_REPORT_SETTLE_SECONDS")) {
+    long value = -1;
+    std::size_t used = 0;
+    try {
+      value = std::stol(*settle, &used);
+    } catch (const std::exception &) {
+      used = 0;
+    }
+    if (used != settle->size() || value < 0 || value > 3600) {
+      std::cerr << "GRID_SERVICES_OPENADR3_REPORT_SETTLE_SECONDS is not a "
+                   "whole number of seconds from 0 to 3600\n";
+      return 2;
+    }
+    openadr3Options.reportSettle = std::chrono::seconds(value);
+  }
+  adapters.add("openadr3", grid_services::openadr3::makeOpenadr3Factory(
+                               opener.get(), openadr3Options));
 
   grid_services::RunnerOptions runnerOptions;
   runnerOptions.workerId =

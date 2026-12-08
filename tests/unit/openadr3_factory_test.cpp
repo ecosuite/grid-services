@@ -215,3 +215,30 @@ TEST_F(Openadr3FactoryTest, TlsSettingsFollowTheConnection) {
   EXPECT_EQ(tls[1].clientCertPem, "CERT");
   EXPECT_EQ(tls[1].clientKeyPem, "KEY");
 }
+
+TEST_F(Openadr3FactoryTest, ReportPointsWithoutDataCredentialIsAConfigError) {
+  TelemetryPoint energy;
+  energy.pointId = "site-energy";
+  energy.item.kind = "energy_real";
+  energy.item.units = "Wh";
+  energy.source.nodeId = 604;
+  energy.source.sourceId = "/M/1";
+  energy.source.property = "wattHours";
+  db->telemetryPoints[connection] = {energy};
+  db->openadr3ReportPoints[connection] = {
+      {"USAGE", "DIRECT_READ", "meter-1", "site-energy"}};
+
+  const auto error = failure(&opener);
+  EXPECT_EQ(error.kind(), AdapterError::Kind::Permanent);
+  EXPECT_STREQ(error.what(), "report points are configured but the "
+                             "connection has no SolarNetwork credential to "
+                             "read their values with");
+
+  db->dataCredentials[connection] = {"data.solarnetwork.net", "token",
+                                     seal(keys.publicKeyBase64, "secret")};
+  EXPECT_TRUE(create(&opener));
+
+  // A point of the wrong kind is a configuration error too.
+  db->openadr3ReportPoints[connection][0].payloadType = "DEMAND";
+  EXPECT_EQ(failure(&opener).kind(), AdapterError::Kind::Permanent);
+}
