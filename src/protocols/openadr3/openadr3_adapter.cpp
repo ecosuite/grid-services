@@ -582,8 +582,8 @@ void Openadr3Adapter::process(const std::string &id, const json &item,
       ++state.ignored;
       return;
     }
-    store_.recordEventRefusal(known->id, hash, refusal->reason);
     if (!open) {
+      store_.recordEventRefusal(known->id, hash, refusal->reason);
       spdlog::debug("connection {}: ended event {} was changed in a way it "
                     "cannot be acted on: {}",
                     config_.id, id, refusal->reason);
@@ -596,10 +596,13 @@ void Openadr3Adapter::process(const std::string &id, const json &item,
                     "cannot act on (" +
                     refusal->reason + "); it is no longer acted on",
          .eventId = known->id});
+    // Ended before the refusal is recorded, as a recorded refusal makes the
+    // version unchanged.
     endEvent(*known, endedStatus(endOf(*known, indexed), state.now),
              "the program changed the event in a way this connection cannot "
              "act on",
              state, sink);
+    store_.recordEventRefusal(known->id, hash, refusal->reason);
     return;
   }
 

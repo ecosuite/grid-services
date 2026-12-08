@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <functional>
+#include <set>
+#include <stdexcept>
 
 #include "core/event_sink.hpp"
 #include "core/logging.hpp"
@@ -50,13 +52,43 @@ json upcoming(const std::string &id = "event-1",
                                levels);
 }
 
+// Fails the named operations once each, as a database hiccup would.
+class FlakyStore : public MemoryRunnerStore {
+public:
+  using MemoryRunnerStore::MemoryRunnerStore;
+
+  void setProgramStatus(EventRowId id, ProgramStatus status) override {
+    trip("setProgramStatus");
+    MemoryRunnerStore::setProgramStatus(id, status);
+  }
+  void planReports(EventRowId eventId,
+                   const std::vector<PlannedReport> &plan) override {
+    trip("planReports");
+    MemoryRunnerStore::planReports(eventId, plan);
+  }
+  int cancelPendingReports(EventRowId eventId,
+                           const std::string &message) override {
+    trip("cancelPendingReports");
+    return MemoryRunnerStore::cancelPendingReports(eventId, message);
+  }
+
+  std::set<std::string> failOnce;
+
+private:
+  void trip(const std::string &operation) {
+    if (failOnce.erase(operation) > 0) {
+      throw std::runtime_error(operation + " failed");
+    }
+  }
+};
+
 class Openadr3AdapterTest : public ::testing::Test {
 protected:
   void SetUp() override {
     ConnectionConfig config;
     config.protocol = "openadr3";
     connection = db->addConnection(config);
-    store = std::make_unique<MemoryRunnerStore>(db, connection);
+    store = std::make_unique<FlakyStore>(db, connection);
     sink = std::make_unique<StoreEventSink>(*store, Opt::In, *log);
 
     settings.vtnUrl = fixtures::base;
@@ -125,7 +157,7 @@ protected:
   std::shared_ptr<RestScript> rest = std::make_shared<RestScript>();
   std::shared_ptr<spdlog::logger> log = makeLogger("test");
   ConnectionId connection = 0;
-  std::unique_ptr<MemoryRunnerStore> store;
+  std::unique_ptr<FlakyStore> store;
   std::unique_ptr<StoreEventSink> sink;
   std::unique_ptr<Openadr3Adapter> adapter;
 };
@@ -878,6 +910,24 @@ TEST_F(Openadr3AdapterTest, RefusedModificationEndsKnownEvent) {
                      "this connection); it is no longer acted on"));
   EXPECT_EQ(detail("event-1").detail.event, upcoming())
       << "the stored version is kept";
+}
+
+TEST_F(Openadr3AdapterTest, RefusalInterruptedBeforeTheEventEndsIsFinished) {
+  registerAdapter();
+  poll({upcoming()});
+  const auto refused = upcoming("event-1", {1, 7});
+
+  store->failOnce = {"setProgramStatus"};
+  list(events, {refused});
+  EXPECT_EQ(failure([&] { adapter->poll(*sink); }).kind(),
+            AdapterError::Kind::Transient);
+  ASSERT_EQ(stored("event-1")->status, ProgramStatus::Pending);
+
+  poll({refused});
+
+  EXPECT_EQ(stored("event-1")->status, ProgramStatus::Cancelled);
+  EXPECT_TRUE(detail("event-1").refused);
+  EXPECT_TRUE(logged("Event withdrawn by the program"));
 }
 
 TEST_F(Openadr3AdapterTest, ExpiredHistoryIsSilent) {

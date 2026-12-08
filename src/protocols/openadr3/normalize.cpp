@@ -372,7 +372,8 @@ bool isUnchanged(const EventIndexEntry &entry, const std::string &hash,
   switch (entry.status) {
   case ProgramStatus::Pending:
   case ProgramStatus::Active:
-    return true;
+    // An open event whose version was refused has not been ended yet.
+    return !entry.refused;
   case ProgramStatus::Completed:
     return entry.endsAt && now >= *entry.endsAt;
   case ProgramStatus::Cancelled:

@@ -676,6 +676,12 @@ TEST_F(NormalizeTest, IsUnchangedOnlyForOpenCompletedOrRefusedEvents) {
 
   entry.status = ProgramStatus::Active;
   EXPECT_TRUE(isUnchanged(entry, hash, start));
+  entry.refused = true;
+  EXPECT_FALSE(isUnchanged(entry, hash, start))
+      << "refused, but not ended yet";
+  entry.status = ProgramStatus::Pending;
+  EXPECT_FALSE(isUnchanged(entry, hash, start));
+  entry.refused = false;
 
   entry.status = ProgramStatus::Completed;
   EXPECT_FALSE(isUnchanged(entry, hash, start)) << "completed before its end";

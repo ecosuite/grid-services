@@ -53,9 +53,9 @@ std::string contentHash(const nlohmann::json &event,
                         const HashContext &context);
 
 // True when the stored event needs no second look: its hash is `hash`, and
-// it is open, completed after its end, or cancelled because the VTN's latest
-// version was refused. Any other ended event is evaluated again, so that a
-// version the VTN lists again revives it.
+// it is open and not refused, completed after its end, or cancelled because
+// the VTN's latest version was refused. Any other ended event is evaluated
+// again, so that a version the VTN lists again revives it.
 bool isUnchanged(const EventIndexEntry &entry, const std::string &hash,
                  Timestamp now);
 
