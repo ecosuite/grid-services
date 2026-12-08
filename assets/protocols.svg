@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 4 940 444" role="img" aria-labelledby="title desc">
+  <title id="title">Where each protocol sits</title>
+  <desc id="desc">Program servers speak OpenADR 2.0b, CSIP-AUS and OpenADR 3.0 to matching adapters inside grid-services, which feed a shared core. The core passes events and limits to Ecosuite. Ecosuite sends controls to SolarNetwork, which speaks SunSpec Modbus to the site's devices and DNP3 to utility SCADA, and returns telemetry to grid-services.</desc>
+  <style>
+    svg { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+    .bg { fill: #ffffff; }
+    .b { fill: #eef2f5; stroke: #8795a3; stroke-width: 1.5; }
+    .ours { fill: #dcedf3; stroke: #0a6c8f; stroke-width: 2; }
+    .wrap { fill: #f4f6f8; stroke: #0a6c8f; stroke-width: 2; }
+    .t { font-size: 14px; font-weight: 600; fill: #17212b; text-anchor: middle; }
+    .s { font-size: 11.5px; fill: #5a6877; text-anchor: middle; }
+    .l { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; fill: #17212b; text-anchor: middle; }
+    .l.acc { fill: #0a6c8f; font-weight: 600; }
+    .l.end { text-anchor: end; }
+    .e { stroke: #17212b; stroke-width: 1.5; fill: none; }
+    .e.acc { stroke: #0a6c8f; stroke-width: 2; }
+    .ah { fill: #17212b; }
+    .ah.acc { fill: #0a6c8f; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #10161c; }
+      .b { fill: #0c1116; stroke: #5d6c7b; }
+      .ours { fill: #14323f; stroke: #58b8dc; }
+      .wrap { fill: #161e26; stroke: #58b8dc; }
+      .t, .l { fill: #e4ebf1; }
+      .s { fill: #94a3b2; }
+      .l.acc { fill: #58b8dc; }
+      .e { stroke: #e4ebf1; }
+      .e.acc { stroke: #58b8dc; }
+      .ah { fill: #e4ebf1; }
+      .ah.acc { fill: #58b8dc; }
+    }
+  </style>
+  <defs>
+    <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="ah"/></marker>
+    <marker id="ac" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah acc"/></marker>
+  </defs>
+
+  <rect class="bg" x="0" y="4" width="940" height="444" rx="8"/>
+
+  <rect class="wrap" x="300" y="24" width="360" height="276" rx="10"/>
+  <text class="t" x="480" y="50">grid-services</text>
+
+  <rect class="b" x="20" y="70" width="170" height="54" rx="6"/>
+  <text class="t" x="105" y="94">OpenADR VTN</text>
+  <text class="s" x="105" y="111">demand response program</text>
+  <rect class="b" x="20" y="148" width="170" height="54" rx="6"/>
+  <text class="t" x="105" y="172">CSIP-AUS server</text>
+  <text class="s" x="105" y="189">utility network limits</text>
+  <rect class="b" x="20" y="226" width="170" height="54" rx="6"/>
+  <text class="t" x="105" y="250">OpenADR 3 VTN</text>
+  <text class="s" x="105" y="267">demand response program</text>
+
+  <rect class="b" x="316" y="70" width="150" height="54" rx="6"/>
+  <text class="t" x="391" y="94">OpenADR adapter</text>
+  <text class="s" x="391" y="111">acts as a VEN</text>
+  <rect class="b" x="316" y="148" width="150" height="54" rx="6"/>
+  <text class="t" x="391" y="172">CSIP-AUS adapter</text>
+  <text class="s" x="391" y="189">acts as a utility client</text>
+  <rect class="b" x="316" y="226" width="150" height="54" rx="6"/>
+  <text class="t" x="391" y="250">OpenADR 3 adapter</text>
+  <text class="s" x="391" y="267">acts as a VEN</text>
+
+  <rect class="ours" x="506" y="70" width="138" height="210" rx="6"/>
+  <text class="t" x="575" y="160">Shared core</text>
+  <text class="s" x="575" y="180">events and limits</text>
+  <text class="s" x="575" y="196">telemetry</text>
+  <text class="s" x="575" y="212">audit log</text>
+
+  <line class="e acc" x1="196" y1="97" x2="310" y2="97" marker-start="url(#ac)" marker-end="url(#ac)"/>
+  <text class="l acc" x="245" y="88">OpenADR</text>
+  <text class="l acc" x="245" y="114">2.0b</text>
+  <line class="e acc" x1="196" y1="175" x2="310" y2="175" marker-start="url(#ac)" marker-end="url(#ac)"/>
+  <text class="l acc" x="245" y="166">CSIP-AUS</text>
+  <text class="l acc" x="245" y="192">v1.1a, v1.2</text>
+  <line class="e acc" x1="196" y1="253" x2="310" y2="253" marker-start="url(#ac)" marker-end="url(#ac)"/>
+  <text class="l acc" x="245" y="244">OpenADR</text>
+  <text class="l acc" x="245" y="270">3.0</text>
+
+  <line class="e" x1="466" y1="97" x2="506" y2="97"/>
+  <line class="e" x1="466" y1="175" x2="506" y2="175"/>
+  <line class="e" x1="466" y1="253" x2="506" y2="253"/>
+
+  <rect class="b" x="760" y="135" width="160" height="80" rx="6"/>
+  <text class="t" x="840" y="172">Ecosuite</text>
+  <text class="s" x="840" y="191">controls the site’s DER</text>
+  <line class="e" x1="648" y1="162" x2="756" y2="162" marker-end="url(#ar)"/>
+  <text class="l" x="710" y="153">events, limits</text>
+  <line class="e" x1="756" y1="188" x2="648" y2="188" marker-end="url(#ar)"/>
+  <text class="l" x="710" y="206">commands</text>
+
+  <rect class="b" x="20" y="362" width="170" height="64" rx="6"/>
+  <text class="t" x="105" y="391">Utility SCADA</text>
+  <text class="s" x="105" y="408">direct monitoring, control</text>
+  <rect class="wrap" x="420" y="362" width="220" height="64" rx="6"/>
+  <text class="t" x="530" y="391">SolarNetwork</text>
+  <text class="s" x="530" y="408">SolarNode at the site</text>
+  <rect class="b" x="760" y="362" width="160" height="64" rx="6"/>
+  <text class="t" x="840" y="391">Site DER</text>
+  <text class="s" x="840" y="408">inverters, batteries</text>
+
+  <line class="e acc" x1="196" y1="394" x2="414" y2="394" marker-start="url(#ac)" marker-end="url(#ac)"/>
+  <text class="l acc" x="305" y="385">DNP3</text>
+  <line class="e acc" x1="646" y1="394" x2="754" y2="394" marker-start="url(#ac)" marker-end="url(#ac)"/>
+  <text class="l acc" x="700" y="385">SunSpec Modbus</text>
+
+  <line class="e" x1="540" y1="362" x2="540" y2="284" marker-end="url(#ar)"/>
+  <text class="l end" x="530" y="336">telemetry</text>
+  <path class="e" d="M800 215V326H615V358" marker-end="url(#ar)"/>
+  <text class="l" x="708" y="317">controls</text>
+</svg>
