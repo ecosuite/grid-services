@@ -142,7 +142,9 @@ The worker refuses an event, and doesn't store it, when:
   because acting on part of it could hide a limit;
 - an accepted type is missing from an interval, given twice in one, or has
   a bad value or units it can't use;
-- it carries no accepted type at all.
+- it carries no accepted type at all;
+- any string in it has a NUL character (`\u0000`), which PostgreSQL can't
+  store.
 
 Other types, such as `GHG`, `ALERT_*` or `CURVE`, are listed in the
 activity log as not acted on, and the event is still stored.

@@ -890,6 +890,37 @@ TEST_F(Openadr3AdapterTest, RefusedNewEventIsNotStoredAndLoggedOnce) {
   EXPECT_EQ(activity().size(), 2u);
 }
 
+TEST_F(Openadr3AdapterTest, EventWithNulCharacterIsRefusedNotStored) {
+  registerAdapter();
+  // PostgreSQL cannot store a NUL in text or jsonb, so storing the event
+  // would fail on every poll.
+  auto event = upcoming();
+  event["eventName"] = std::string("bad\0name", 8);
+
+  auto result = poll({event});
+
+  EXPECT_EQ(result.summary,
+            "Received events from the program (0 changed, 1 ignored)");
+  EXPECT_FALSE(stored("event-1"));
+  EXPECT_EQ(activity(),
+            std::vector<std::string>{
+                "Ignored event event-1 from the program: it contains a NUL "
+                "character (\\u0000), which cannot be stored"});
+  EXPECT_FALSE(poll({event}).summary) << "logged once";
+
+  // A stored event changed to have one is ended, with its version kept.
+  poll({upcoming("event-2")});
+  auto changed = upcoming("event-2");
+  changed["extra"] = {{std::string("key\0", 4), 1}};
+  result = poll({changed});
+  EXPECT_EQ(result.summary,
+            "Received events from the program (1 changed, 0 ignored)");
+  EXPECT_EQ(stored("event-2")->status, ProgramStatus::Cancelled);
+  EXPECT_EQ(stored("event-2")->modificationNumber, 0);
+  EXPECT_EQ(detail("event-2").detail.event, upcoming("event-2"));
+  EXPECT_TRUE(detail("event-2").refused);
+}
+
 TEST_F(Openadr3AdapterTest, RefusedVersionOfAStoredEventEndsItAfterAll) {
   registerAdapter();
   const auto refused = fixtures::event(

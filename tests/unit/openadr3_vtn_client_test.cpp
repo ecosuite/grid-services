@@ -501,6 +501,17 @@ TEST_F(VtnClientTest, ExchangeIsJsonWithMethodUrlStatusAndNoSecrets) {
   rest->on(program, "\xff\xfe oops", 502);
   failure([&] { client.get("/programs/program-1"); });
   EXPECT_EQ(client.takeExchange()[1]["body"], "\xEF\xBF\xBD\xEF\xBF\xBD oops");
+
+  // A NUL is replaced too, as PostgreSQL cannot store one in jsonb, and the
+  // error text keeps none either.
+  rest->on(program, std::string("raw\0nul", 7), 502);
+  failure([&] { client.get("/programs/program-1"); });
+  EXPECT_EQ(client.takeExchange()[1]["body"], "raw\xEF\xBF\xBDnul");
+
+  rest->on(program, R"({"title": "Bad", "detail": "a\u0000b"})", 502);
+  EXPECT_STREQ(failure([&] { client.get("/programs/program-1"); }).what(),
+               "GET /programs/program-1 gave 502: Bad: a?b");
+  client.takeExchange();
 }
 
 TEST_F(VtnClientTest, LargeListingsAreTruncatedInTheExchange) {

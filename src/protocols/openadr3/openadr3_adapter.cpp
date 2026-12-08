@@ -47,6 +47,28 @@ std::optional<std::string> stringMember(const json &object, const char *name) {
   return found->get<std::string>();
 }
 
+// Whether a string anywhere in `value`, or a member name, has a NUL
+// character, which PostgreSQL cannot store in text or jsonb.
+bool hasNul(const json &value) {
+  if (value.is_string()) {
+    return value.get_ref<const std::string &>().find('\0') !=
+           std::string::npos;
+  }
+  if (value.is_object()) {
+    for (const auto &[name, member] : value.items()) {
+      if (name.find('\0') != std::string::npos || hasNul(member)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  if (value.is_array()) {
+    return std::any_of(value.begin(), value.end(),
+                       [](const json &item) { return hasNul(item); });
+  }
+  return false;
+}
+
 // When a stored event ends: by its detail, which includes the randomisation
 // window, or else by its own window. Null when open-ended.
 std::optional<Timestamp> endOf(const KnownEvent &event,
@@ -570,6 +592,11 @@ void Openadr3Adapter::process(const std::string &id, const json &item,
                             settings_, state.now, known.has_value());
   } catch (const InvalidObject &error) {
     result = Refusal{error.what()};
+  }
+  // Refused rather than stored, as storing it would fail on every poll.
+  if (std::holds_alternative<Normalized>(result) && hasNul(item)) {
+    result = Refusal{"it contains a NUL character (\\u0000), which cannot "
+                     "be stored"};
   }
 
   if (std::holds_alternative<NotForUs>(result)) {

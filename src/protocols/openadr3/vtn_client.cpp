@@ -44,6 +44,8 @@ std::string text(const json &object, const char *name) {
 std::string joined(const std::string &first, const std::string &second) {
   auto text = first.empty() || second.empty() ? first + second
                                               : first + ": " + second;
+  // A NUL cannot be stored in the error and activity text.
+  std::replace(text.begin(), text.end(), '\0', '?');
   if (text.size() > longestProblem) {
     text.resize(longestProblem);
     text += "...";
@@ -71,7 +73,8 @@ std::string authErrorText(const std::string &body) {
 }
 
 // `text` with every byte that is not part of a valid UTF-8 sequence
-// replaced by U+FFFD, as a JSON string must be UTF-8.
+// replaced by U+FFFD, as a JSON string must be UTF-8, and every NUL too, as
+// PostgreSQL cannot store one in jsonb.
 std::string validUtf8(const std::string &text) {
   static const std::string replacement = "\xEF\xBF\xBD";
   std::string valid;
@@ -81,7 +84,7 @@ std::string validUtf8(const std::string &text) {
     const auto lead = static_cast<unsigned char>(text[at]);
     std::size_t length = 0;
     unsigned min = 0;
-    if (lead < 0x80) {
+    if (lead > 0 && lead < 0x80) {
       length = 1;
     } else if (lead >= 0xC2 && lead <= 0xDF) {
       length = 2;
