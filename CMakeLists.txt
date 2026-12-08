@@ -67,6 +67,7 @@ target_compile_options(csipaussd PRIVATE -w)
 #   openadr2b        OpenADR 2.0b adapter
 #   csipaus_model    CSIP-AUS's store interface
 #   csipaus          CSIP-AUS (IEEE 2030.5-2018) adapter
+#   openadr3_model   OpenADR 3's store interface
 #
 # A protocol lives under src/protocols/<protocol>. core depends on no
 # protocol, nor on Postgres.
@@ -121,13 +122,18 @@ add_library(grid_services_csipaus_model STATIC src/protocols/csipaus/store.cpp)
 target_link_libraries(grid_services_csipaus_model PUBLIC grid_services_core)
 target_compile_options(grid_services_csipaus_model PRIVATE ${GRID_SERVICES_WARNINGS})
 
+add_library(grid_services_openadr3_model STATIC src/protocols/openadr3/store.cpp)
+target_link_libraries(grid_services_openadr3_model PUBLIC grid_services_core)
+target_compile_options(grid_services_openadr3_model PRIVATE ${GRID_SERVICES_WARNINGS})
+
 add_library(grid_services_store STATIC
         src/store/pg_csipaus_store.cpp
         src/store/pg_openadr2b_store.cpp
+        src/store/pg_openadr3_store.cpp
         src/store/pg_store.cpp)
 target_link_libraries(grid_services_store PUBLIC
         grid_services_core grid_services_openadr2b_model grid_services_csipaus_model
-        PkgConfig::PQXX)
+        grid_services_openadr3_model PkgConfig::PQXX)
 target_compile_options(grid_services_store PRIVATE ${GRID_SERVICES_WARNINGS})
 
 add_library(grid_services_supervisor STATIC src/supervisor/supervisor.cpp)

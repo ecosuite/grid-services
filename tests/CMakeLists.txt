@@ -23,6 +23,7 @@ add_executable(grid_services_tests
         unit/normalize_test.cpp
         unit/openadr2b_adapter_test.cpp
         unit/openadr2b_factory_test.cpp
+        unit/openadr3_store_test.cpp
         unit/runner_test.cpp
         unit/sealed_box_test.cpp
         unit/snws2_test.cpp

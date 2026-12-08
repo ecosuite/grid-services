@@ -31,4 +31,11 @@ struct OpenedDataCredential {
 OpenedDataCredential openDataCredential(const DataCredential &credential,
                                         const SecretOpener *opener);
 
+// A secret sealed for the worker, opened. `what` names it in errors, such as
+// "the OAuth client secret". Throws AdapterError::permanent when it cannot be
+// opened, including when the worker has no secret key (`opener` is null).
+std::string openSealedSecret(const std::string &sealed,
+                             const SecretOpener *opener,
+                             const std::string &what);
+
 } // namespace grid_services

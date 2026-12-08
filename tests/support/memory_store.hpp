@@ -13,6 +13,7 @@
 #include "core/store.hpp"
 #include "protocols/csipaus/store.hpp"
 #include "protocols/openadr2b/store.hpp"
+#include "protocols/openadr3/store.hpp"
 
 namespace grid_services::testing {
 
@@ -54,6 +55,16 @@ struct MemoryDatabase {
     ConnectionId connectionId = 0;
     ReportDelivery delivery;
   };
+  struct StoredOpenadr3Event {
+    openadr3::Openadr3EventDetail detail;
+    // Why the VTN's latest version, the one detail.contentHash describes,
+    // was refused.
+    std::optional<std::string> refused;
+  };
+  struct StoredOpenadr3Report {
+    ConnectionId connectionId = 0;
+    openadr3::ReportRow report;
+  };
   struct StateExtras {
     std::optional<std::string> lastError;
     std::optional<std::string> configError;
@@ -74,6 +85,13 @@ struct MemoryDatabase {
   std::map<ConnectionId, std::vector<csipaus::LimitSegment>> csipausLimits;
   std::map<ConnectionId, csipaus::DerDescription> csipausDer;
   std::map<ConnectionId, std::vector<csipaus::ReadingRow>> csipausReadings;
+  std::map<ConnectionId, openadr3::Openadr3Settings> openadr3;
+  std::map<ConnectionId, std::vector<openadr3::ReportPointRow>>
+      openadr3ReportPoints;
+  std::map<EventRowId, StoredOpenadr3Event> openadr3Events;
+  std::vector<StoredOpenadr3Report> openadr3Reports;
+  // Ids are never reused, as in Postgres.
+  openadr3::ReportRowId lastOpenadr3ReportId = 0;
   std::map<ConnectionId, ClientCredential> clientCredentials;
   std::map<ConnectionId, ConnectionState> states;
   std::map<ConnectionId, StateExtras> extras;
@@ -111,6 +129,8 @@ struct MemoryDatabase {
   std::vector<StoredResponse> responsesFor(EventRowId id) const;
   std::vector<StoredReportRequest> reportRequestsFor(ConnectionId id) const;
   std::vector<ReportDelivery> reportDeliveriesFor(ConnectionId id) const;
+  // The connection's openadr3_reports rows, in the order they were added.
+  std::vector<openadr3::ReportRow> openadr3ReportsFor(ConnectionId id) const;
   void notify(Notification notification);
 
   // Polls `predicate` (called with the lock held) until it holds or the
@@ -124,7 +144,8 @@ struct MemoryDatabase {
 
 class MemoryRunnerStore : public RunnerStore,
                           public openadr2b::Openadr2bStore,
-                          public csipaus::CsipausStore {
+                          public csipaus::CsipausStore,
+                          public openadr3::Openadr3Store {
 public:
   MemoryRunnerStore(std::shared_ptr<MemoryDatabase> db, ConnectionId id);
   ~MemoryRunnerStore() override;
@@ -181,6 +202,24 @@ public:
   std::vector<csipaus::ProgressDue> progressDue() override;
   std::optional<csipaus::DerDescription> loadDer() override;
   std::vector<csipaus::ReadingRow> loadReadings() override;
+
+  // openadr3::Openadr3Store
+  openadr3::Openadr3Settings loadOpenadr3Settings() override;
+  std::vector<openadr3::ReportPointRow> loadReportPoints() override;
+  std::map<std::string, openadr3::EventIndexEntry> loadEventIndex() override;
+  void recordEventDetail(EventRowId eventId,
+                         const openadr3::Openadr3EventDetail &detail) override;
+  void recordEventRefusal(EventRowId eventId, const std::string &hash,
+                          const std::string &reason) override;
+  void planReports(EventRowId eventId,
+                   const std::vector<openadr3::PlannedReport> &plan) override;
+  std::vector<openadr3::ReportRow> dueReports(Timestamp now,
+                                              int limit) override;
+  std::optional<Timestamp> nextReportDue() override;
+  void updateReport(openadr3::ReportRowId id,
+                    const openadr3::ReportUpdate &update) override;
+  int cancelPendingReports(EventRowId eventId,
+                           const std::string &message) override;
 
 private:
   MemoryDatabase::StoredEvent *findStored(EventRowId id);

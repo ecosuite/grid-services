@@ -132,14 +132,14 @@ const char *clientGrants = R"(
         END IF;
     END $$;
     GRANT USAGE ON SCHEMA public TO ecosuite_api;
-    GRANT SELECT, INSERT, UPDATE, DELETE ON connections, openadr2b_connections, csipaus_connections, client_credentials TO ecosuite_api;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON connections, openadr2b_connections, csipaus_connections, openadr3_connections, client_credentials TO ecosuite_api;
     GRANT SELECT, INSERT ON connection_commands TO ecosuite_api;
     GRANT SELECT ON connection_state, event_responses TO ecosuite_api;
     GRANT SELECT ON connection_health, event_state TO ecosuite_api;
     GRANT SELECT, INSERT, UPDATE, DELETE ON events TO ecosuite_api;
     GRANT SELECT, INSERT ON activity TO ecosuite_api;
-    GRANT SELECT, INSERT, UPDATE, DELETE ON telemetry_points, openadr2b_report_offers, connection_data_credentials, csipaus_der, csipaus_readings TO ecosuite_api;
-    GRANT SELECT ON openadr2b_report_requests, report_deliveries, csipaus_events, csipaus_limits TO ecosuite_api;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON telemetry_points, openadr2b_report_offers, connection_data_credentials, csipaus_der, csipaus_readings, openadr3_report_points TO ecosuite_api;
+    GRANT SELECT ON openadr2b_report_requests, report_deliveries, csipaus_events, csipaus_limits, openadr3_events, openadr3_reports TO ecosuite_api;
     GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO ecosuite_api;
 )";
 
@@ -210,6 +210,20 @@ protected:
             .as<ConnectionId>();
     sql("INSERT INTO csipaus_connections (connection_id, dcap_url) VALUES (" +
         std::to_string(id) + ", 'https://utility.example.com/dcap')");
+    return id;
+  }
+
+  ConnectionId addOpenadr3Connection(const std::string &site = "ML") {
+    const auto id =
+        sql("INSERT INTO connections (site_code, site_id, protocol) VALUES ('" +
+            site + "', " + siteId(site) + ", 'openadr3') RETURNING id")[0][0]
+            .as<ConnectionId>();
+    sql("INSERT INTO openadr3_connections (connection_id, vtn_url, "
+        "oauth_client_id, client_secret_sealed, ven_name, program_name) "
+        "VALUES (" +
+        std::to_string(id) +
+        ", 'https://vtn.example.com/openadr3/3.0.1', 'client-1', 'sealed', "
+        "'ven-1', 'program-1')");
     return id;
   }
 
@@ -2146,4 +2160,589 @@ TEST_F(PgStoreTest, MigrationRefusesHalfACertificate) {
   sql("UPDATE openadr2b_connections SET client_cert_pem = 'CERT' "
       "WHERE connection_id = " + std::to_string(id));
   EXPECT_THROW(migrateProtocolNeutral(*admin), pqxx::sql_error);
+}
+
+// ---------------------------------------------------------------------------
+// OpenADR 3
+
+namespace {
+
+// A report of event-1 for descriptor `descriptor`, due at `due`; skipped
+// when there is no due time.
+openadr3::PlannedReport openadr3Report(EventRowId eventId,
+                                       const std::string &programEventId,
+                                       int descriptor, int sequence,
+                                       std::optional<Timestamp> due) {
+  openadr3::PlannedReport report;
+  report.eventId = eventId;
+  report.programId = "program-1";
+  report.programEventId = programEventId;
+  report.descriptorIndex = descriptor;
+  report.sequence = sequence;
+  report.reportName = programEventId + "-d" + std::to_string(descriptor) +
+                      "-r" + std::to_string(sequence);
+  report.payloadType = "USAGE";
+  report.readingType = "DIRECT_READ";
+  report.units = "KWH";
+  report.resourceName = "site";
+  const Timestamp start{std::chrono::seconds(1'800'000'000)};
+  report.intervals = {{sequence, 10 + sequence, start + sequence * 300s, 300}};
+  report.readyAt = due;
+  report.dueAt = due;
+  if (!due) {
+    report.status = openadr3::ReportStatus::Skipped;
+    report.message = "forecast reports are not supported";
+  }
+  return report;
+}
+
+// The connection's reports as "name status", in name order.
+std::string describeReports(pqxx::result rows) {
+  std::string described;
+  for (const auto &row : rows) {
+    described += (described.empty() ? "" : ", ") +
+                 row[0].as<std::string>() + " " + row[1].as<std::string>();
+  }
+  return described;
+}
+
+} // namespace
+
+TEST_F(PgStoreTest, LoadsOpenadr3Settings) {
+  const auto id = addOpenadr3Connection();
+  auto store = runnerStore(id);
+
+  EXPECT_EQ(store->loadConfig().protocol, "openadr3");
+  auto settings = store->loadOpenadr3Settings();
+  EXPECT_EQ(settings.vtnUrl, "https://vtn.example.com/openadr3/3.0.1");
+  EXPECT_FALSE(settings.tokenUrl);
+  EXPECT_EQ(settings.oauthClientId, "client-1");
+  EXPECT_EQ(settings.clientSecretSealed, "sealed");
+  EXPECT_FALSE(settings.scope);
+  EXPECT_EQ(settings.venName, "ven-1");
+  EXPECT_EQ(settings.programName, "program-1");
+  EXPECT_TRUE(settings.targets.empty());
+  EXPECT_EQ(settings.acceptedPayloads, std::vector<std::string>{"SIMPLE"});
+  EXPECT_FALSE(settings.caCertPem);
+  EXPECT_TRUE(settings.verifyServerCertificate);
+
+  const auto version = store->loadConfig().configVersion;
+  client(R"(UPDATE openadr3_connections SET
+              vtn_url = 'http://vtn.example.com:8080/oadr3/',
+              token_url = 'https://auth.example.com/oauth/token',
+              oauth_client_id = 'client-2', client_secret_sealed = 'resealed',
+              scope = 'read_all write_reports', ven_name = 'ven-2',
+              program_name = 'program-2',
+              targets = '[{"type": "GROUP", "values": ["g1", "g2"]},
+                          {"type": "PRIVATE_LABEL", "values": []}]',
+              accepted_payloads = ARRAY['SIMPLE', 'IMPORT_CAPACITY_LIMIT'],
+              ca_cert_pem = 'CA', verify_server_certificate = false)");
+  EXPECT_GT(store->loadConfig().configVersion, version)
+      << "changing settings bumps the version";
+  settings = store->loadOpenadr3Settings();
+  EXPECT_EQ(settings.vtnUrl, "http://vtn.example.com:8080/oadr3/");
+  EXPECT_EQ(settings.tokenUrl, "https://auth.example.com/oauth/token");
+  EXPECT_EQ(settings.oauthClientId, "client-2");
+  EXPECT_EQ(settings.clientSecretSealed, "resealed");
+  EXPECT_EQ(settings.scope, "read_all write_reports");
+  EXPECT_EQ(settings.venName, "ven-2");
+  EXPECT_EQ(settings.programName, "program-2");
+  EXPECT_EQ(settings.targets,
+            (std::vector<openadr3::Target>{{"GROUP", {"g1", "g2"}},
+                                           {"PRIVATE_LABEL", {}}}));
+  EXPECT_EQ(settings.acceptedPayloads,
+            (std::vector<std::string>{"SIMPLE", "IMPORT_CAPACITY_LIMIT"}));
+  EXPECT_EQ(settings.caCertPem, "CA");
+  EXPECT_FALSE(settings.verifyServerCertificate);
+
+  // Targets the worker cannot read are a configuration error.
+  client(R"(UPDATE openadr3_connections SET targets = '[{"type": "GROUP"}]')");
+  EXPECT_THROW(store->loadOpenadr3Settings(), std::invalid_argument);
+
+  EXPECT_THROW(runnerStore(addConnection("OT"))->loadOpenadr3Settings(),
+               std::runtime_error)
+      << "an OpenADR 2.0b connection has none";
+}
+
+TEST_F(PgStoreTest, ChecksOpenadr3Settings) {
+  const auto id = addOpenadr3Connection();
+  for (const char *change :
+       {"accepted_payloads = ARRAY['SIMPLE', 'GHG']",
+        "oauth_client_id = ''",
+        "vtn_url = 'vtn.example.com/openadr3/3.0.1'",
+        "token_url = 'ftp://auth.example.com/token'",
+        "ven_name = repeat('v', 129)",
+        "program_name = ''",
+        "scope = ''",
+        "client_secret_sealed = ''",
+        "targets = '{\"type\": \"GROUP\", \"values\": [\"g1\"]}'"}) {
+    EXPECT_THROW(sql(std::string("UPDATE openadr3_connections SET ") + change),
+                 pqxx::check_violation)
+        << change;
+  }
+  sql("UPDATE openadr3_connections SET ven_name = repeat('v', 128)");
+
+  const auto connection = std::to_string(id);
+  sql(usagePoints(id));
+  const auto point = [&](const std::string &payload,
+                         const std::string &resource,
+                         const std::string &pointId) {
+    sql("INSERT INTO openadr3_report_points (connection_id, payload_type, "
+        "resource_name, point_id) VALUES (" +
+        connection + ", '" + payload + "', '" + resource + "', '" + pointId +
+        "')");
+  };
+  EXPECT_THROW(point("READING", "site", "site-energy"), pqxx::check_violation);
+  EXPECT_THROW(point("USAGE", "AGGREGATED_REPORT", "site-energy"),
+               pqxx::check_violation);
+  EXPECT_THROW(point("USAGE", "", "site-energy"), pqxx::check_violation);
+  EXPECT_THROW(point("USAGE", "site", "no-such-point"),
+               pqxx::foreign_key_violation);
+  point("USAGE", "site", "site-energy");
+  EXPECT_THROW(point("USAGE", "meter", "site-energy"),
+               pqxx::unique_violation)
+      << "one point per payload and reading type";
+
+  const auto rows = runnerStore(id)->loadReportPoints();
+  ASSERT_EQ(rows.size(), 1u);
+  EXPECT_EQ(rows[0], (openadr3::ReportPointRow{"USAGE", "DIRECT_READ", "site",
+                                               "site-energy"}));
+}
+
+TEST_F(PgStoreTest, RegisteredOpenadr3ConnectionKeepsItsVtn) {
+  const auto id = addOpenadr3Connection();
+  auto store = runnerStore(id);
+  store->loadState();
+  store->setRegistered({"ven-1", "ven-id-1", std::nullopt});
+
+  for (const char *change :
+       {"vtn_url = 'https://other.example.com/openadr3/3.0.1'",
+        "ven_name = 'ven-2'", "program_name = 'program-2'"}) {
+    try {
+      sql(std::string("UPDATE openadr3_connections SET ") + change);
+      ADD_FAILURE() << "expected " << change << " to be refused";
+    } catch (const pqxx::sql_error &error) {
+      EXPECT_EQ(error.sqlstate(), "55000") << change;
+      EXPECT_NE(std::string(error.what()).find("unregister it before"),
+                std::string::npos);
+    }
+  }
+  // The same VTN written another way, and the client's secret, are fine.
+  sql("UPDATE openadr3_connections SET "
+      "vtn_url = 'https://vtn.example.com/openadr3/3.0.1/', "
+      "client_secret_sealed = 'resealed', oauth_client_id = 'client-2'");
+  EXPECT_EQ(store->loadOpenadr3Settings().clientSecretSealed, "resealed");
+
+  store->clearRegistration();
+  sql("UPDATE openadr3_connections SET program_name = 'program-2', "
+      "ven_name = 'ven-2'");
+  EXPECT_EQ(store->loadOpenadr3Settings().programName, "program-2");
+}
+
+TEST_F(PgStoreTest, IndexesOpenadr3Events) {
+  const auto id = addOpenadr3Connection();
+  auto store = runnerStore(id);
+  const auto first =
+      store->upsertProgramEvent(event("event-1"), Opt::In, OptSource::Default);
+  const auto bare =
+      store->upsertProgramEvent(event("event-2"), Opt::In, OptSource::Default);
+  store->setProgramStatus(bare.id, ProgramStatus::Cancelled);
+
+  openadr3::Openadr3EventDetail detail;
+  detail.programId = "program-1";
+  detail.eventName = "Evening peak";
+  detail.priority = 1;
+  detail.contentHash = std::string(64, 'a');
+  detail.endsAt = Timestamp(std::chrono::seconds(1'800'003'900));
+  detail.vtnModifiedAt = Timestamp(std::chrono::seconds(1'799'990'000));
+  detail.payloads = nlohmann::json::parse(
+      R"([{"type": "SIMPLE", "signal": "SIMPLE"},
+          {"type": "GHG", "ignored": "not supported by this worker"}])");
+  detail.reportDescriptors =
+      nlohmann::json::parse(R"([{"payloadType": "USAGE"}])");
+  detail.event = {{"id", "event-1"}, {"programID", "program-1"}};
+  store->recordEventDetail(first.id, detail);
+
+  auto index = store->loadEventIndex();
+  ASSERT_EQ(index.size(), 2u);
+  EXPECT_EQ(index.at("event-1"),
+            (openadr3::EventIndexEntry{first.id, ProgramStatus::Pending,
+                                       std::string(64, 'a'), detail.endsAt,
+                                       false}));
+  EXPECT_EQ(index.at("event-2"),
+            (openadr3::EventIndexEntry{bare.id, ProgramStatus::Cancelled,
+                                       std::nullopt, std::nullopt, false}))
+      << "an event without detail has no hash";
+
+  auto row = client(
+      "SELECT program_id, event_name, priority, "
+      "extract(epoch FROM ends_at)::bigint, "
+      "extract(epoch FROM vtn_modified_at)::bigint, "
+      "payloads -> 1 ->> 'ignored', report_descriptors -> 0 ->> 'payloadType', "
+      "event ->> 'id', refused IS NULL FROM openadr3_events");
+  ASSERT_EQ(row.size(), 1u);
+  EXPECT_EQ(row[0][0].as<std::string>(), "program-1");
+  EXPECT_EQ(row[0][1].as<std::string>(), "Evening peak");
+  EXPECT_EQ(row[0][2].as<int>(), 1);
+  EXPECT_EQ(row[0][3].as<long long>(), 1'800'003'900);
+  EXPECT_EQ(row[0][4].as<long long>(), 1'799'990'000);
+  EXPECT_EQ(row[0][5].as<std::string>(), "not supported by this worker");
+  EXPECT_EQ(row[0][6].as<std::string>(), "USAGE");
+  EXPECT_EQ(row[0][7].as<std::string>(), "event-1");
+  EXPECT_TRUE(row[0][8].as<bool>());
+
+  // A refused version changes the hash and says why, and keeps the stored
+  // version's detail.
+  store->recordEventRefusal(first.id, std::string(64, 'b'),
+                            "SIMPLE is not given for every interval");
+  store->recordEventRefusal(bare.id, std::string(64, 'b'), "no detail");
+  index = store->loadEventIndex();
+  EXPECT_EQ(index.at("event-1").hash, std::string(64, 'b'));
+  EXPECT_TRUE(index.at("event-1").refused);
+  EXPECT_EQ(index.at("event-1").endsAt, detail.endsAt);
+  EXPECT_FALSE(index.at("event-2").hash) << "nothing to record it on";
+  EXPECT_EQ(value("SELECT refused || ' / ' || event_name FROM openadr3_events"),
+            "SIMPLE is not given for every interval / Evening peak");
+
+  // Storing a version clears the refusal.
+  detail.contentHash = std::string(64, 'c');
+  detail.endsAt.reset();
+  detail.eventName.reset();
+  store->recordEventDetail(first.id, detail);
+  index = store->loadEventIndex();
+  EXPECT_EQ(index.at("event-1"),
+            (openadr3::EventIndexEntry{first.id, ProgramStatus::Pending,
+                                       std::string(64, 'c'), std::nullopt,
+                                       false}));
+  EXPECT_EQ(value("SELECT count(*) FROM openadr3_events "
+                  "WHERE event_name IS NULL AND ends_at IS NULL"),
+            "1");
+
+  // Another connection's store neither sees nor writes it.
+  auto other = runnerStore(addOpenadr3Connection("OT"));
+  EXPECT_TRUE(other->loadEventIndex().empty());
+  detail.contentHash = std::string(64, 'd');
+  other->recordEventDetail(first.id, detail);
+  other->recordEventRefusal(first.id, std::string(64, 'd'), "not yours");
+  EXPECT_EQ(store->loadEventIndex().at("event-1").hash, std::string(64, 'c'));
+  EXPECT_FALSE(store->loadEventIndex().at("event-1").refused);
+
+  EXPECT_THROW(sql("UPDATE openadr3_events SET content_hash = 'ABC'"),
+               pqxx::check_violation);
+  EXPECT_THROW(sql("UPDATE openadr3_events SET priority = -1"),
+               pqxx::check_violation);
+  EXPECT_THROW(sql("UPDATE openadr3_events SET event = '[]'"),
+               pqxx::check_violation);
+}
+
+TEST_F(PgStoreTest, PlansAndFinishesOpenadr3Reports) {
+  using openadr3::ReportStatus;
+  const auto id = addOpenadr3Connection();
+  auto store = runnerStore(id);
+  const auto first =
+      store->upsertProgramEvent(event("event-1"), Opt::In, OptSource::Default);
+  const auto second =
+      store->upsertProgramEvent(event("event-2"), Opt::In, OptSource::Default);
+  const Timestamp t0{std::chrono::seconds(1'800'000'000)};
+  pqxx::connection listening(connectionString);
+  ChannelListener reports(listening, "grid_services_reports");
+  reports.heard();
+
+  const std::vector<openadr3::PlannedReport> plan = {
+      openadr3Report(first.id, "event-1", 0, 0, t0),
+      openadr3Report(first.id, "event-1", 0, 1, t0 + 300s),
+      openadr3Report(first.id, "event-1", 0, 2, t0 + 400s),
+      openadr3Report(first.id, "event-1", 1, 0, std::nullopt),
+      openadr3Report(first.id, "event-1", 2, 0, t0 + 600s)};
+  store->planReports(first.id, plan);
+  EXPECT_EQ(reports.heard(), std::vector<std::string>{std::to_string(id)});
+
+  // Due reports, the earliest first, read back as planned.
+  auto due = store->dueReports(t0 + 300s, 10);
+  ASSERT_EQ(due.size(), 2u);
+  EXPECT_EQ(static_cast<const openadr3::PlannedReport &>(due[0]), plan[0]);
+  EXPECT_EQ(static_cast<const openadr3::PlannedReport &>(due[1]), plan[1]);
+  EXPECT_EQ(due[0].attempts, 0);
+  EXPECT_FALSE(due[0].outcomeUnknown);
+  EXPECT_FALSE(due[0].vtnReportId);
+  EXPECT_EQ(store->dueReports(t0 + 600s, 10).size(), 4u)
+      << "skipped reports are never due";
+  EXPECT_EQ(store->dueReports(t0 + 600s, 2), due);
+  EXPECT_TRUE(store->dueReports(t0 - 1s, 10).empty());
+  EXPECT_EQ(store->nextReportDue(), t0);
+  EXPECT_EQ(value("SELECT intervals -> 0 ->> 'start' FROM openadr3_reports "
+                  "WHERE report_name = 'event-1-d0-r1'"),
+            "2027-01-15T08:05:00.000Z");
+
+  // Finishing them.
+  store->updateReport(due[0].id, {ReportStatus::Sent, 1, false, std::nullopt,
+                                  "report-1", std::nullopt});
+  EXPECT_EQ(reports.heard(), std::vector<std::string>{std::to_string(id)})
+      << "a status change is signalled";
+  store->updateReport(due[1].id, {ReportStatus::Pending, 1, true, t0 + 900s,
+                                  std::nullopt, "sending"});
+  const auto failed = store->dueReports(t0 + 600s, 10).back();
+  EXPECT_EQ(failed.reportName, "event-1-d2-r0");
+  store->updateReport(failed.id, {ReportStatus::Failed, 1, false, std::nullopt,
+                                  std::nullopt, "POST /reports gave 400"});
+  EXPECT_THROW(store->updateReport(failed.id,
+                                   {ReportStatus::Pending, 1, false,
+                                    std::nullopt, std::nullopt, std::nullopt}),
+               pqxx::check_violation)
+      << "a pending report is due some time";
+  EXPECT_EQ(store->nextReportDue(), t0 + 400s);
+  auto row = sql("SELECT status, attempts, outcome_unknown, "
+                 "extract(epoch FROM due_at)::bigint, message "
+                 "FROM openadr3_reports WHERE report_name = 'event-1-d0-r1'");
+  EXPECT_EQ(row[0][0].as<std::string>(), "pending");
+  EXPECT_EQ(row[0][1].as<int>(), 1);
+  EXPECT_TRUE(row[0][2].as<bool>());
+  EXPECT_EQ(row[0][3].as<long long>(), 1'800'000'900);
+  EXPECT_EQ(row[0][4].as<std::string>(), "sending");
+  EXPECT_EQ(value("SELECT vtn_report_id FROM openadr3_reports "
+                  "WHERE report_name = 'event-1-d0-r0'"),
+            "report-1");
+
+  // Cancelling one event's pending reports leaves the other's.
+  store->planReports(second.id,
+                     {openadr3Report(second.id, "event-2", 0, 0, t0 + 100s)});
+  EXPECT_EQ(store->cancelPendingReports(second.id, "the program withdrew the "
+                                                   "event"),
+            1);
+  EXPECT_EQ(store->cancelPendingReports(second.id, "again"), 0);
+  EXPECT_EQ(value("SELECT message FROM openadr3_reports "
+                  "WHERE report_name = 'event-2-d0-r0'"),
+            "the program withdrew the event");
+  EXPECT_EQ(value("SELECT count(*) FROM openadr3_reports "
+                  "WHERE status = 'pending'"),
+            "2");
+  reports.heard(3);
+
+  // Planning again keeps sent and failed reports, replaces the rest by
+  // their descriptor and sequence, and drops those no longer planned.
+  auto replanned = openadr3Report(first.id, "event-1", 0, 1, t0 + 1200s);
+  replanned.message = "replanned";
+  store->planReports(first.id,
+                     {openadr3Report(first.id, "event-1", 0, 0, t0 + 60s),
+                      replanned,
+                      openadr3Report(first.id, "event-1", 1, 0, t0 + 1500s),
+                      openadr3Report(first.id, "event-1", 2, 0, t0 + 60s),
+                      openadr3Report(first.id, "event-1", 3, 0, t0 + 1800s)});
+  store->planReports(second.id,
+                     {openadr3Report(second.id, "event-2", 0, 0, t0 + 100s)});
+  EXPECT_FALSE(reports.heard().empty());
+  EXPECT_EQ(describeReports(sql("SELECT report_name, status "
+                                "FROM openadr3_reports ORDER BY report_name")),
+            "event-1-d0-r0 sent, event-1-d0-r1 pending, "
+            "event-1-d1-r0 pending, event-1-d2-r0 failed, "
+            "event-1-d3-r0 pending, event-2-d0-r0 pending");
+  row = sql("SELECT attempts, outcome_unknown, "
+            "extract(epoch FROM due_at)::bigint, message "
+            "FROM openadr3_reports WHERE report_name = 'event-1-d0-r1'");
+  EXPECT_EQ(row[0][0].as<int>(), 1) << "attempts are kept";
+  EXPECT_TRUE(row[0][1].as<bool>()) << "so is an unknown outcome";
+  EXPECT_EQ(row[0][2].as<long long>(), 1'800'001'200);
+  EXPECT_EQ(row[0][3].as<std::string>(), "replanned");
+  row = sql("SELECT vtn_report_id, due_at IS NULL FROM openadr3_reports "
+            "WHERE report_name = 'event-1-d0-r0'");
+  EXPECT_EQ(row[0][0].as<std::string>(), "report-1");
+  EXPECT_TRUE(row[0][1].as<bool>()) << "a sent report is not planned again";
+
+  due = store->dueReports(t0 + 2000s, 10);
+  std::vector<std::string> names;
+  for (const auto &report : due) {
+    names.push_back(report.reportName);
+  }
+  EXPECT_EQ(names,
+            (std::vector<std::string>{"event-2-d0-r0", "event-1-d0-r1",
+                                      "event-1-d1-r0", "event-1-d3-r0"}));
+  EXPECT_EQ(store->dueReports(t0 + 2000s, 1).size(), 1u);
+
+  // Another connection's store neither sees nor writes them.
+  auto other = runnerStore(addOpenadr3Connection("OT"));
+  EXPECT_TRUE(other->dueReports(t0 + 2000s, 10).empty());
+  EXPECT_FALSE(other->nextReportDue());
+  other->planReports(first.id, plan);
+  EXPECT_EQ(other->cancelPendingReports(first.id, "not yours"), 0);
+  other->updateReport(due[0].id, {ReportStatus::Failed, 9, false, std::nullopt,
+                                  std::nullopt, "not yours"});
+  EXPECT_EQ(value("SELECT count(*) FROM openadr3_reports"), "6");
+  EXPECT_EQ(value("SELECT count(*) FROM openadr3_reports "
+                  "WHERE status = 'pending'"),
+            "4");
+}
+
+TEST_F(PgStoreTest, RecordsOpenadr3ReportDeliveries) {
+  const auto id = addOpenadr3Connection();
+  auto store = runnerStore(id);
+
+  ReportDelivery delivery;
+  delivery.report = "event-1-d0-r0";
+  delivery.intervalStart = Timestamp(std::chrono::seconds(1'800'000'000));
+  delivery.intervalEnd = Timestamp(std::chrono::seconds(1'800'000'600));
+  delivery.payload = nlohmann::json::array({{{"rid", "site/USAGE"},
+                                             {"point_id", "site-energy"},
+                                             {"interval_id", 0},
+                                             {"value", 1.25},
+                                             {"units", "KWH"},
+                                             {"quality", "good"}}});
+  delivery.exchange = nlohmann::json::array(
+      {{{"direction", "to_program"},
+        {"at", "2027-01-15T08:10:20.000Z"},
+        {"format", "json"},
+        {"method", "POST"},
+        {"url", "https://vtn.example.com/openadr3/3.0.1/reports"},
+        {"body", "{}"}},
+       {{"direction", "from_program"},
+        {"at", "2027-01-15T08:10:20.000Z"},
+        {"format", "json"},
+        {"status", 201},
+        {"body", "{}"}}});
+  delivery.ok = true;
+  delivery.responseCode = "201";
+  store->recordReportDelivery(delivery);
+
+  const auto rows = client(
+      "SELECT request_id IS NULL, report, status, response_code, "
+      "payload -> 0 ->> 'rid', exchange -> 1 ->> 'status', "
+      "exchange -> 0 ->> 'format' FROM report_deliveries");
+  ASSERT_EQ(rows.size(), 1u);
+  EXPECT_TRUE(rows[0][0].as<bool>()) << "it answers no request";
+  EXPECT_EQ(rows[0][1].as<std::string>(), "event-1-d0-r0");
+  EXPECT_EQ(rows[0][2].as<std::string>(), "sent");
+  EXPECT_EQ(rows[0][3].as<std::string>(), "201");
+  EXPECT_EQ(rows[0][4].as<std::string>(), "site/USAGE");
+  EXPECT_EQ(rows[0][5].as<std::string>(), "201");
+  EXPECT_EQ(rows[0][6].as<std::string>(), "json");
+}
+
+TEST_F(PgStoreTest, PrunesOnlyReportsOfEndedEvents) {
+  const auto id = addOpenadr3Connection();
+  auto store = runnerStore(id);
+  const auto running =
+      store->upsertProgramEvent(event("running"), Opt::In, OptSource::Default);
+  const auto ended =
+      store->upsertProgramEvent(event("ended"), Opt::In, OptSource::Default);
+  store->setProgramStatus(running.id, ProgramStatus::Active);
+  store->setProgramStatus(ended.id, ProgramStatus::Completed);
+  const Timestamp t0{std::chrono::seconds(1'800'000'000)};
+  store->planReports(running.id,
+                     {openadr3Report(running.id, "running", 0, 0, t0),
+                      openadr3Report(running.id, "running", 0, 1, t0)});
+  store->planReports(ended.id,
+                     {openadr3Report(ended.id, "ended", 0, 0, t0),
+                      openadr3Report(ended.id, "ended", 0, 1, t0),
+                      openadr3Report(ended.id, "ended", 0, 2, std::nullopt),
+                      openadr3Report(ended.id, "ended", 0, 3, t0)});
+  sql("UPDATE openadr3_reports SET status = 'sent', due_at = NULL "
+      "WHERE sequence IN (0, 3)");
+  // Everything but ended-d0-r3 finished long ago.
+  sql("ALTER TABLE openadr3_reports "
+      "DISABLE TRIGGER openadr3_reports_updated_at");
+  sql("UPDATE openadr3_reports SET updated_at = now() - interval '40 days' "
+      "WHERE report_name <> 'ended-d0-r3'");
+  sql("ALTER TABLE openadr3_reports "
+      "ENABLE TRIGGER openadr3_reports_updated_at");
+
+  PgSupervisorStore supervisor(connectionString);
+  supervisor.pruneReportHistory(std::chrono::hours(24 * 30));
+  EXPECT_EQ(value("SELECT string_agg(report_name || ' ' || status, ', ' "
+                  "ORDER BY report_name) FROM openadr3_reports"),
+            "ended-d0-r1 pending, ended-d0-r3 sent, running-d0-r0 sent, "
+            "running-d0-r1 pending")
+      << "an old sent report of a running event stays, as do pending ones";
+}
+
+TEST_F(PgStoreTest, Openadr3GrantsLetTheApiWriteOnlyItsTables) {
+  const auto id = client("INSERT INTO connections (site_code, site_id, "
+                         "protocol) VALUES ('ML', " +
+                         siteId("ML") + ", 'openadr3') RETURNING id")[0][0]
+                      .as<ConnectionId>();
+  const auto connection = std::to_string(id);
+  client("INSERT INTO openadr3_connections (connection_id, vtn_url, "
+         "oauth_client_id, client_secret_sealed, ven_name, program_name, "
+         "accepted_payloads) VALUES (" +
+         connection +
+         ", 'https://vtn.example.com/openadr3/3.0.1', 'client-1', 'sealed', "
+         "'ven-1', 'program-1', ARRAY['SIMPLE', 'EXPORT_CAPACITY_LIMIT'])");
+  client(usagePoints(id));
+  client("INSERT INTO openadr3_report_points (connection_id, payload_type, "
+         "resource_name, point_id) VALUES (" +
+         connection + ", 'DEMAND', 'site', 'site-power')");
+  client("UPDATE openadr3_report_points SET resource_name = 'meter'");
+  client("UPDATE openadr3_connections SET scope = 'read_all'");
+
+  auto store = runnerStore(id);
+  const auto stored =
+      store->upsertProgramEvent(event("event-1"), Opt::In, OptSource::Default);
+  openadr3::Openadr3EventDetail detail;
+  detail.programId = "program-1";
+  detail.contentHash = std::string(64, 'a');
+  store->recordEventDetail(stored.id, detail);
+  store->planReports(stored.id, {openadr3Report(stored.id, "event-1", 0, 0,
+                                                Timestamp{})});
+
+  EXPECT_EQ(client("SELECT content_hash FROM openadr3_events")[0][0]
+                .as<std::string>(),
+            std::string(64, 'a'));
+  EXPECT_EQ(client("SELECT report_name FROM openadr3_reports")[0][0]
+                .as<std::string>(),
+            "event-1-d0-r0");
+  EXPECT_THROW(client("UPDATE openadr3_events SET refused = 'no'"),
+               pqxx::insufficient_privilege);
+  EXPECT_THROW(client("DELETE FROM openadr3_events"),
+               pqxx::insufficient_privilege);
+  EXPECT_THROW(client("UPDATE openadr3_reports SET status = 'sent'"),
+               pqxx::insufficient_privilege);
+  EXPECT_THROW(client("INSERT INTO openadr3_reports (connection_id, event_id, "
+                      "program_id, program_event_id, descriptor_index, "
+                      "sequence, report_name, payload_type, reading_type, "
+                      "status) VALUES (" +
+                      connection + ", " + std::to_string(stored.id) +
+                      ", 'p', 'event-1', 5, 0, 'x', 'USAGE', 'DIRECT_READ', "
+                      "'skipped')"),
+               pqxx::insufficient_privilege);
+
+  client("DELETE FROM openadr3_report_points");
+  client("DELETE FROM openadr3_connections");
+  EXPECT_EQ(value("SELECT count(*) FROM openadr3_connections"), "0");
+}
+
+TEST_F(PgStoreTest, DeletingAnOpenadr3ConnectionCascades) {
+  const auto id = addOpenadr3Connection();
+  const auto connection = std::to_string(id);
+  sql(usagePoints(id));
+  sql("INSERT INTO openadr3_report_points (connection_id, payload_type, "
+      "resource_name, point_id) VALUES (" +
+      connection + ", 'USAGE', 'site', 'site-energy'), (" + connection +
+      ", 'DEMAND', 'site', 'site-power')");
+
+  // Report points follow their telemetry point.
+  sql("UPDATE telemetry_points SET point_id = 'meter-energy' "
+      "WHERE point_id = 'site-energy'");
+  EXPECT_EQ(value("SELECT point_id FROM openadr3_report_points "
+                  "WHERE payload_type = 'USAGE'"),
+            "meter-energy");
+  sql("DELETE FROM telemetry_points WHERE point_id = 'site-power'");
+  EXPECT_EQ(value("SELECT count(*) FROM openadr3_report_points"), "1");
+
+  // An event's detail and reports go with it.
+  auto store = runnerStore(id);
+  const auto stored =
+      store->upsertProgramEvent(event("event-1"), Opt::In, OptSource::Default);
+  openadr3::Openadr3EventDetail detail;
+  detail.programId = "program-1";
+  detail.contentHash = std::string(64, 'a');
+  store->recordEventDetail(stored.id, detail);
+  store->planReports(stored.id, {openadr3Report(stored.id, "event-1", 0, 0,
+                                                Timestamp{})});
+  store.reset();
+  sql("DELETE FROM events");
+  EXPECT_EQ(value("SELECT count(*) FROM openadr3_events"), "0");
+  EXPECT_EQ(value("SELECT count(*) FROM openadr3_reports"), "0");
+
+  // And the connection's settings go with it.
+  sql("DELETE FROM connections");
+  EXPECT_EQ(value("SELECT count(*) FROM openadr3_connections"), "0");
+  EXPECT_EQ(value("SELECT count(*) FROM openadr3_report_points"), "0");
 }

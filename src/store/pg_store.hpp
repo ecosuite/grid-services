@@ -1,11 +1,13 @@
 #pragma once
 
+#include <map>
 #include <memory>
 #include <string>
 
 #include "core/store.hpp"
 #include "protocols/csipaus/store.hpp"
 #include "protocols/openadr2b/store.hpp"
+#include "protocols/openadr3/store.hpp"
 
 #include <pqxx/connection>
 
@@ -15,7 +17,8 @@ namespace grid_services {
 // protocol's own tables is in its own file, such as pg_openadr2b_store.cpp.
 class PgRunnerStore : public RunnerStore,
                       public openadr2b::Openadr2bStore,
-                      public csipaus::CsipausStore {
+                      public csipaus::CsipausStore,
+                      public openadr3::Openadr3Store {
 public:
   PgRunnerStore(const std::string &connectionString, ConnectionId id);
   ~PgRunnerStore() override;
@@ -72,6 +75,24 @@ public:
   std::vector<csipaus::ProgressDue> progressDue() override;
   std::optional<csipaus::DerDescription> loadDer() override;
   std::vector<csipaus::ReadingRow> loadReadings() override;
+
+  // openadr3::Openadr3Store
+  openadr3::Openadr3Settings loadOpenadr3Settings() override;
+  std::vector<openadr3::ReportPointRow> loadReportPoints() override;
+  std::map<std::string, openadr3::EventIndexEntry> loadEventIndex() override;
+  void recordEventDetail(EventRowId eventId,
+                         const openadr3::Openadr3EventDetail &detail) override;
+  void recordEventRefusal(EventRowId eventId, const std::string &hash,
+                          const std::string &reason) override;
+  void planReports(EventRowId eventId,
+                   const std::vector<openadr3::PlannedReport> &plan) override;
+  std::vector<openadr3::ReportRow> dueReports(Timestamp now,
+                                              int limit) override;
+  std::optional<Timestamp> nextReportDue() override;
+  void updateReport(openadr3::ReportRowId id,
+                    const openadr3::ReportUpdate &update) override;
+  int cancelPendingReports(EventRowId eventId,
+                           const std::string &message) override;
 
 private:
   ConnectionId id_;

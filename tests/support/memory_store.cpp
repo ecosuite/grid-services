@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <stdexcept>
 #include <thread>
+#include <tuple>
 
 namespace grid_services::testing {
 
@@ -167,6 +168,18 @@ MemoryDatabase::reportDeliveriesFor(ConnectionId id) const {
   return found;
 }
 
+std::vector<openadr3::ReportRow>
+MemoryDatabase::openadr3ReportsFor(ConnectionId id) const {
+  std::lock_guard lock(mutex);
+  std::vector<openadr3::ReportRow> found;
+  for (const auto &stored : openadr3Reports) {
+    if (stored.connectionId == id) {
+      found.push_back(stored.report);
+    }
+  }
+  return found;
+}
+
 void MemoryDatabase::notify(Notification notification) {
   std::lock_guard lock(mutex);
   notifications.push_back(notification);
@@ -323,6 +336,191 @@ std::vector<csipaus::ReadingRow> MemoryRunnerStore::loadReadings() {
   return found == db_->csipausReadings.end()
              ? std::vector<csipaus::ReadingRow>{}
              : found->second;
+}
+
+openadr3::Openadr3Settings MemoryRunnerStore::loadOpenadr3Settings() {
+  std::lock_guard lock(db_->mutex);
+  const auto found = db_->openadr3.find(id_);
+  if (found == db_->openadr3.end()) {
+    throw std::runtime_error("no OpenADR 3 settings for connection " +
+                             std::to_string(id_));
+  }
+  return found->second;
+}
+
+std::vector<openadr3::ReportPointRow> MemoryRunnerStore::loadReportPoints() {
+  std::lock_guard lock(db_->mutex);
+  const auto found = db_->openadr3ReportPoints.find(id_);
+  return found == db_->openadr3ReportPoints.end()
+             ? std::vector<openadr3::ReportPointRow>{}
+             : found->second;
+}
+
+std::map<std::string, openadr3::EventIndexEntry>
+MemoryRunnerStore::loadEventIndex() {
+  std::lock_guard lock(db_->mutex);
+  std::map<std::string, openadr3::EventIndexEntry> index;
+  for (const auto &stored : db_->events) {
+    if (stored.connectionId != id_) {
+      continue;
+    }
+    openadr3::EventIndexEntry entry;
+    entry.eventId = stored.event.id;
+    entry.status = stored.event.status;
+    const auto detail = db_->openadr3Events.find(stored.event.id);
+    if (detail != db_->openadr3Events.end()) {
+      entry.hash = detail->second.detail.contentHash;
+      entry.endsAt = detail->second.detail.endsAt;
+      entry.refused = detail->second.refused.has_value();
+    }
+    index.emplace(stored.event.programEventId, entry);
+  }
+  return index;
+}
+
+void MemoryRunnerStore::recordEventDetail(
+    EventRowId eventId, const openadr3::Openadr3EventDetail &detail) {
+  std::lock_guard lock(db_->mutex);
+  if (findStored(eventId) != nullptr) {
+    db_->openadr3Events[eventId] = {detail, std::nullopt};
+  }
+}
+
+void MemoryRunnerStore::recordEventRefusal(EventRowId eventId,
+                                           const std::string &hash,
+                                           const std::string &reason) {
+  std::lock_guard lock(db_->mutex);
+  const auto found = db_->openadr3Events.find(eventId);
+  if (found != db_->openadr3Events.end() && findStored(eventId) != nullptr) {
+    found->second.detail.contentHash = hash;
+    found->second.refused = reason;
+  }
+}
+
+namespace {
+
+// Pending, skipped and cancelled reports are replaced by a new plan; sent
+// and failed ones are final.
+bool replaceable(openadr3::ReportStatus status) {
+  return status == openadr3::ReportStatus::Pending ||
+         status == openadr3::ReportStatus::Skipped ||
+         status == openadr3::ReportStatus::Cancelled;
+}
+
+} // namespace
+
+void MemoryRunnerStore::planReports(
+    EventRowId eventId, const std::vector<openadr3::PlannedReport> &plan) {
+  std::lock_guard lock(db_->mutex);
+  if (findStored(eventId) == nullptr) {
+    return;
+  }
+  for (const auto &report : plan) {
+    if (report.status == openadr3::ReportStatus::Pending && !report.dueAt) {
+      throw std::invalid_argument("a pending report needs a due time");
+    }
+  }
+  const auto planned = [&](const openadr3::ReportRow &row) {
+    return std::any_of(plan.begin(), plan.end(), [&](const auto &report) {
+      return report.descriptorIndex == row.descriptorIndex &&
+             report.sequence == row.sequence;
+    });
+  };
+  auto &reports = db_->openadr3Reports;
+  reports.erase(std::remove_if(reports.begin(), reports.end(),
+                               [&](const auto &stored) {
+                                 return stored.connectionId == id_ &&
+                                        stored.report.eventId == eventId &&
+                                        replaceable(stored.report.status) &&
+                                        !planned(stored.report);
+                               }),
+                reports.end());
+  for (const auto &report : plan) {
+    const auto existing =
+        std::find_if(reports.begin(), reports.end(), [&](const auto &stored) {
+          return stored.connectionId == id_ &&
+                 stored.report.programEventId == report.programEventId &&
+                 stored.report.descriptorIndex == report.descriptorIndex &&
+                 stored.report.sequence == report.sequence;
+        });
+    if (existing == reports.end()) {
+      openadr3::ReportRow row;
+      static_cast<openadr3::PlannedReport &>(row) = report;
+      row.eventId = eventId;
+      row.id = ++db_->lastOpenadr3ReportId;
+      reports.push_back({id_, row});
+    } else if (replaceable(existing->report.status)) {
+      auto &row = existing->report;
+      static_cast<openadr3::PlannedReport &>(row) = report;
+      row.eventId = eventId;
+    }
+  }
+}
+
+std::vector<openadr3::ReportRow> MemoryRunnerStore::dueReports(Timestamp now,
+                                                               int limit) {
+  std::lock_guard lock(db_->mutex);
+  std::vector<openadr3::ReportRow> due;
+  for (const auto &stored : db_->openadr3Reports) {
+    if (stored.connectionId == id_ &&
+        stored.report.status == openadr3::ReportStatus::Pending &&
+        stored.report.dueAt && *stored.report.dueAt <= now) {
+      due.push_back(stored.report);
+    }
+  }
+  std::stable_sort(due.begin(), due.end(), [](const auto &a, const auto &b) {
+    return std::tie(*a.dueAt, a.id) < std::tie(*b.dueAt, b.id);
+  });
+  if (due.size() > static_cast<std::size_t>(std::max(limit, 0))) {
+    due.resize(static_cast<std::size_t>(std::max(limit, 0)));
+  }
+  return due;
+}
+
+std::optional<Timestamp> MemoryRunnerStore::nextReportDue() {
+  std::lock_guard lock(db_->mutex);
+  std::optional<Timestamp> next;
+  for (const auto &stored : db_->openadr3Reports) {
+    if (stored.connectionId == id_ &&
+        stored.report.status == openadr3::ReportStatus::Pending &&
+        stored.report.dueAt && (!next || *stored.report.dueAt < *next)) {
+      next = stored.report.dueAt;
+    }
+  }
+  return next;
+}
+
+void MemoryRunnerStore::updateReport(openadr3::ReportRowId id,
+                                     const openadr3::ReportUpdate &update) {
+  std::lock_guard lock(db_->mutex);
+  for (auto &stored : db_->openadr3Reports) {
+    if (stored.connectionId == id_ && stored.report.id == id) {
+      if (update.status == openadr3::ReportStatus::Pending && !update.dueAt) {
+        throw std::invalid_argument("a pending report needs a due time");
+      }
+      stored.report.status = update.status;
+      stored.report.attempts = update.attempts;
+      stored.report.outcomeUnknown = update.outcomeUnknown;
+      stored.report.dueAt = update.dueAt;
+      stored.report.vtnReportId = update.vtnReportId;
+      stored.report.message = update.message;
+    }
+  }
+}
+
+int MemoryRunnerStore::cancelPendingReports(EventRowId eventId,
+                                            const std::string &message) {
+  std::lock_guard lock(db_->mutex);
+  int cancelled = 0;
+  for (auto &stored : db_->openadr3Reports) {
+    if (stored.connectionId == id_ && stored.report.eventId == eventId &&
+        stored.report.status == openadr3::ReportStatus::Pending) {
+      stored.report.status = openadr3::ReportStatus::Cancelled;
+      stored.report.message = message;
+      ++cancelled;
+    }
+  }
+  return cancelled;
 }
 
 ConnectionState MemoryRunnerStore::loadState() {

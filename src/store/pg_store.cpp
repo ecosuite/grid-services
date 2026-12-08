@@ -585,6 +585,15 @@ int PgSupervisorStore::pruneReportHistory(std::chrono::seconds retention) {
         "AND NOT EXISTS (SELECT 1 FROM report_deliveries d "
         "WHERE d.request_id = r.id)",
         static_cast<long long>(retention.count()));
+    // Only finished reports of ended events: an event still running keeps
+    // its sent reports, so they are not planned again.
+    tx.exec_params(
+        "DELETE FROM openadr3_reports r USING events e "
+        "WHERE e.id = r.event_id "
+        "AND e.program_status IN ('completed', 'cancelled', 'superseded') "
+        "AND r.status <> 'pending' "
+        "AND r.updated_at < now() - make_interval(secs => $1)",
+        static_cast<long long>(retention.count()));
     tx.commit();
     return static_cast<int>(deleted.affected_rows());
   } catch (const pqxx::broken_connection &) {
