@@ -582,6 +582,60 @@ TEST_F(Openadr3AdapterTest, ConfirmationsAreCappedPerPoll) {
   EXPECT_TRUE(store->openProgramEvents().empty());
 }
 
+TEST_F(Openadr3AdapterTest, StillPresentEventsDoNotStarveConfirmations) {
+  registerAdapter();
+  std::vector<json> listed;
+  for (int i = 0; i < 25; ++i) {
+    const auto minute = (i < 10 ? "0" : "") + std::to_string(i);
+    listed.push_back(fixtures::simpleEvent(
+        "event-" + minute, "2026-12-08T11:" + minute + ":00Z", "PT1H", {1}));
+    // The VTN stops listing them all, but still has the earliest 20.
+    if (i < 20) {
+      rest->on(eventKey("event-" + minute), listed.back().dump());
+    }
+  }
+  poll(listed);
+
+  EXPECT_FALSE(poll({}).summary);
+  EXPECT_EQ(rest->count(eventKey("event-19")), 1u);
+  EXPECT_EQ(rest->count(eventKey("event-20")), 0u);
+
+  const auto result = poll({});
+
+  EXPECT_EQ(result.summary,
+            "Received events from the program (5 changed, 0 ignored)");
+  EXPECT_EQ(stored("event-20")->status, ProgramStatus::Cancelled)
+      << "those not confirmed yet go first";
+  EXPECT_EQ(stored("event-24")->status, ProgramStatus::Cancelled);
+  EXPECT_EQ(rest->count(eventKey("event-00")), 2u);
+  EXPECT_EQ(rest->count(eventKey("event-15")), 1u);
+  EXPECT_EQ(store->openProgramEvents().size(), 20u);
+
+  poll({});
+  EXPECT_EQ(rest->count(eventKey("event-15")), 2u)
+      << "then those confirmed longest ago";
+}
+
+TEST_F(Openadr3AdapterTest, ConfirmedEventPastItsEndIsCompleted) {
+  registerAdapter();
+  const auto event = fixtures::simpleEvent("event-1", "2026-12-08T10:30:00Z",
+                                           "PT30M", {1});
+  poll({event});
+  rest->on(eventKey("event-1"), event.dump());
+
+  EXPECT_FALSE(poll({}).summary) << "still there and not over";
+  EXPECT_EQ(stored("event-1")->status, ProgramStatus::Pending);
+
+  clock = start + 2h;
+  EXPECT_EQ(poll({}).summary,
+            "Received events from the program (1 changed, 0 ignored)");
+  EXPECT_EQ(stored("event-1")->status, ProgramStatus::Completed);
+  EXPECT_TRUE(logged("Event completed"));
+
+  poll({});
+  EXPECT_EQ(rest->count(eventKey("event-1")), 2u) << "it is no longer open";
+}
+
 TEST_F(Openadr3AdapterTest, ListedEventPastItsEndIsCompleted) {
   registerAdapter();
   auto event = fixtures::simpleEvent("event-1", "2026-12-08T10:30:00Z",

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
@@ -155,6 +156,11 @@ private:
   // New events refused in this process, by id, with the hash of the version
   // refused, so each version is reported once.
   std::map<std::string, std::string> ignored_;
+  // Open events missing from the listing that GET /events/{id} found still
+  // there, by id, with the poll that last confirmed them, so those not
+  // confirmed lately go first and none is starved by the cap.
+  std::map<std::string, std::uint64_t> confirmedOnPoll_;
+  std::uint64_t polls_ = 0;
   bool incompleteNoted_ = false;
   std::optional<Timestamp> nextReportDue_;
   Participation participation_ = Participation::Active;

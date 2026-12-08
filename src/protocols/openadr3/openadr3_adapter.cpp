@@ -97,6 +97,7 @@ void Openadr3Adapter::forget() {
   program_.reset();
   venTargets_.clear();
   ignored_.clear();
+  confirmedOnPoll_.clear();
   client_.dropToken();
 }
 
@@ -423,9 +424,26 @@ Openadr3Adapter::syncEvents(const Listing &listing, ProgramEventSink &sink) {
     }
     missing.emplace_back(open, end);
   }
+  // Those not confirmed lately go first, then the earliest, so events that
+  // are still there do not keep the others from being confirmed.
+  ++polls_;
+  std::map<std::string, std::uint64_t> confirmed;
+  for (const auto &candidate : missing) {
+    const auto found = confirmedOnPoll_.find(candidate.first.programEventId);
+    if (found != confirmedOnPoll_.end()) {
+      confirmed.insert(*found);
+    }
+  }
+  const auto lastConfirmed = [&](const KnownEvent &event) -> std::uint64_t {
+    const auto found = confirmed.find(event.programEventId);
+    return found == confirmed.end() ? 0 : found->second;
+  };
   std::stable_sort(missing.begin(), missing.end(),
-                   [](const auto &a, const auto &b) {
-                     return a.first.startAt < b.first.startAt;
+                   [&](const auto &a, const auto &b) {
+                     return std::make_pair(lastConfirmed(a.first),
+                                           a.first.startAt) <
+                            std::make_pair(lastConfirmed(b.first),
+                                           b.first.startAt);
                    });
   const auto confirming =
       std::min(missing.size(),
@@ -456,7 +474,20 @@ Openadr3Adapter::syncEvents(const Listing &listing, ProgramEventSink &sink) {
       continue;
     }
     process(id, body, state, sink);
+    confirmed[id] = polls_;
+    // As for a listed event, one still open past its end is completed.
+    if (const auto current = sink.knownEvent(id);
+        current && !isTerminal(current->status)) {
+      const auto entry = state.index.find(id);
+      const auto currentEnd = endOf(
+          *current, entry == state.index.end() ? nullptr : &entry->second);
+      if (currentEnd && state.now >= *currentEnd) {
+        sink.eventEnded(*current, ProgramStatus::Completed);
+        ++state.changed;
+      }
+    }
   }
+  confirmedOnPoll_ = std::move(confirmed);
   if (missing.size() > confirming) {
     spdlog::debug("connection {}: {} missing events are left to confirm on "
                   "the next poll",

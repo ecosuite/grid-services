@@ -105,8 +105,9 @@ An open event the VTN no longer lists is confirmed with
 `GET /events/{id}` before it ends. A 404 ends it: completed if its end has
 passed, cancelled otherwise. A 200 means it is still there, and it is
 handled as if listed, which closes the race in which a deletion between
-pages shifts an event past the worker. At most 20 events are confirmed per
-poll and the rest wait for the next one.
+pages shifts an event past the worker, and it is completed once its end
+passes. At most 20 events are confirmed per poll and the rest wait for the
+next one; those not confirmed lately go first.
 
 An ended event that the VTN lists again is handled again and, if the worker
 can act on it, stored with the next modification number, which reopens it.
