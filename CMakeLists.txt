@@ -68,7 +68,7 @@ target_compile_options(csipaussd PRIVATE -w)
 #   csipaus_model    CSIP-AUS's store interface
 #   csipaus          CSIP-AUS (IEEE 2030.5-2018) adapter
 #   openadr3_model   OpenADR 3's store interface
-#   openadr3         OpenADR 3 VEN: wire model, OAuth and the VTN client
+#   openadr3         OpenADR 3 VEN adapter
 #
 # A protocol lives under src/protocols/<protocol>. core depends on no
 # protocol, nor on Postgres.
@@ -170,7 +170,10 @@ target_compile_options(grid_services_csipaus PRIVATE ${GRID_SERVICES_WARNINGS})
 
 add_library(grid_services_openadr3 STATIC
         src/protocols/openadr3/model.cpp
+        src/protocols/openadr3/normalize.cpp
         src/protocols/openadr3/oauth.cpp
+        src/protocols/openadr3/openadr3_adapter.cpp
+        src/protocols/openadr3/reports.cpp
         src/protocols/openadr3/vtn_client.cpp)
 target_link_libraries(grid_services_openadr3 PUBLIC
         grid_services_core grid_services_openadr3_model grid_services_crypto
@@ -180,7 +183,7 @@ target_compile_options(grid_services_openadr3 PRIVATE ${GRID_SERVICES_WARNINGS})
 add_executable(grid-services src/main.cpp)
 target_link_libraries(grid-services PRIVATE
         grid_services_supervisor grid_services_store grid_services_openadr2b
-        grid_services_csipaus grid_services_crypto)
+        grid_services_csipaus grid_services_openadr3 grid_services_crypto)
 target_compile_options(grid-services PRIVATE ${GRID_SERVICES_WARNINGS})
 
 # -----------------------------------------------------------------------------

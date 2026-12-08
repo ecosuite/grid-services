@@ -153,10 +153,11 @@ public:
   //
   //   {"direction": "to_program" | "from_program",
   //    "at": "2026-07-14T21:00:00.000Z",
-  //    "format": "xml",
+  //    "format": "xml" | "json",
   //    "body": "..."}
   //
-  // where `format` says what `body` holds.
+  // where `format` says what `body` holds. A protocol may add members of its
+  // own, such as an HTTP method, URL or status.
   virtual nlohmann::json takeExchange() = 0;
 };
 

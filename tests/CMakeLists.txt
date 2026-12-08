@@ -6,6 +6,7 @@ add_executable(grid_services_tests
         support/loopback_server.cpp
         support/memory_store.cpp
         support/oadr_fixtures.cpp
+        support/openadr3_fixtures.cpp
         support/scripted_http.cpp
         support/scripted_rest.cpp
         unit/csipaus_adapter_test.cpp
@@ -23,7 +24,10 @@ add_executable(grid_services_tests
         unit/normalize_test.cpp
         unit/openadr2b_adapter_test.cpp
         unit/openadr2b_factory_test.cpp
+        unit/openadr3_adapter_test.cpp
+        unit/openadr3_factory_test.cpp
         unit/openadr3_model_test.cpp
+        unit/openadr3_normalize_test.cpp
         unit/openadr3_oauth_test.cpp
         unit/openadr3_store_test.cpp
         unit/openadr3_vtn_client_test.cpp

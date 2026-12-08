@@ -17,6 +17,7 @@
 
 #include "protocols/csipaus/csipaus_adapter.hpp"
 #include "protocols/openadr2b/openadr2b_adapter.hpp"
+#include "protocols/openadr3/openadr3_adapter.hpp"
 #include "crypto/sealed_box.hpp"
 #include "store/pg_store.hpp"
 #include "supervisor/supervisor.hpp"
@@ -113,6 +114,8 @@ int runWorker() {
   }
   adapters.add("csipaus", grid_services::csipaus::makeCsipausFactory(
                               opener.get(), csipausOptions));
+  adapters.add("openadr3",
+               grid_services::openadr3::makeOpenadr3Factory(opener.get()));
 
   grid_services::RunnerOptions runnerOptions;
   runnerOptions.workerId =
