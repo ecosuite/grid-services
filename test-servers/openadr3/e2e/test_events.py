@@ -106,11 +106,13 @@ def test_past_events_are_not_stored_or_logged(connection, vtn, program):
     connection.register()
 
     # The listing that carried the current event carried the past ones too.
+    # Its summary is written once the poll is done, after the event's row.
     connection.wait_for_event(current["id"])
+    summary = connection.wait_for_activity("Received events from the program")
+    assert summary == "Received events from the program (1 changed, 0 ignored)"
     for event in past:
         assert connection.event(event["id"]) is None
         assert not [m for m in connection.activity() if event["id"] in m]
-    assert "Received events from the program (1 changed, 0 ignored)" in connection.activity()
 
 
 def test_capacity_limits_are_limit_signals_in_watts(make_connection, vtn, program):
