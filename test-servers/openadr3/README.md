@@ -159,8 +159,25 @@ uv run pytest                                               # here
 docker run --rm grid-services-test-openadr3:latest pytest   # in the image
 ```
 
-`e2e/` will hold the suite that runs the worker against this VTN, with
-`docker compose --profile e2e run --rm e2e-openadr3`.
+`e2e/` holds the suite that runs the worker against this VTN, driven
+through the database as the API does and through the control API as a
+utility does:
+
+```sh
+docker compose --profile e2e run --rm e2e-openadr3
+```
+
+`e2e/test_registration.py`, `e2e/test_events.py` and `e2e/test_reports.py`
+cover tokens and registration, events (new, changed, deleted, targeted,
+paged, refused, and token expiry and refusal), and reports read from the
+fake SolarNetwork. Each test makes its own OAuth client, program, ven and
+connection with unique names, sets only its own client's switches, names
+its client in every fault, and deletes what it made afterwards, so the
+suite is safe to run against a database, worker and VTN other people are
+using. Deleting connections needs more than the API role's grants, though.
+The suite is configured through the environment; see `e2e/conftest.py`.
+It takes about five minutes, a minute of which is the lost-answer report
+test waiting out the worker's first retry.
 
 ## Why not the reference implementation
 

@@ -1,15 +1,18 @@
 # Local stack for the grid-services worker.
 #
 #   docker compose up --build                   Postgres, migrations, worker,
-#                                               test VTN, CSIP-AUS test server
+#                                               test VTNs, CSIP-AUS test server
 #   docker compose --profile test run --rm test  Test suites, with a
 #                                                disposable test database
 #   docker compose --profile e2e run --rm e2e    End-to-end suite against the
 #                                                worker and the test VTN
+#   docker compose --profile e2e run --rm e2e-openadr3
+#                                               The same against the OpenADR 3
+#                                               test VTN
 #
 # Postgres is published on 127.0.0.1:5433 so the API or psql can reach it,
-# the test VTN on 127.0.0.1:8080 and the CSIP-AUS test server on
-# 127.0.0.1:8081. The migrate service runs the same dbmate command as a
+# the test VTN on 127.0.0.1:8080, the CSIP-AUS test server on
+# 127.0.0.1:8081 and the OpenADR 3 test VTN on 127.0.0.1:8082. The migrate service runs the same dbmate command as a
 # Render deploy. CACTUS runs from test-servers/cactus, each test in a stack
 # of its own.
 
@@ -69,6 +72,10 @@ services:
       GRID_SERVICES_SECRET_KEY: ${GRID_SERVICES_SECRET_KEY:-vgAypZi//RzjQ+xOsbiwSzbiOVb5Xt6IfE/P6vtwvVo=}
       GRID_SERVICES_LOG_LEVEL: ${GRID_SERVICES_LOG_LEVEL:-info}
       GRID_SERVICES_CSIPAUS_PEN: ${GRID_SERVICES_CSIPAUS_PEN:-}
+      # How long after a covered interval ends an openadr3 report is sent.
+      # This stack is for testing, so it waits 2 s; production uses the 20 s
+      # default. Only openadr3 connections read it.
+      GRID_SERVICES_OPENADR3_REPORT_SETTLE_SECONDS: ${GRID_SERVICES_OPENADR3_REPORT_SETTLE_SECONDS:-2}
     restart: unless-stopped
 
   # An OpenADR 2.0b VTN to point connections at, with a control API and page
@@ -102,6 +109,21 @@ services:
     ports:
       - "127.0.0.1:8081:8080"
 
+  # An OpenADR 3.0.1 VTN to point openadr3 connections at, with a control API
+  # and page on http://127.0.0.1:8082. Connections use
+  # http://test-openadr3:8080/openadr3/3.0.1 as their vtn_url, and a client
+  # provisioned through PUT /api/clients/<client_id>.
+  test-openadr3:
+    build:
+      context: test-servers
+      dockerfile: openadr3/Dockerfile
+    image: grid-services-test-openadr3:latest
+    environment:
+      TEST_OPENADR3_TOKEN_SECONDS: ${TEST_OPENADR3_TOKEN_SECONDS:-3600}
+      TEST_OPENADR3_LOG_LEVEL: ${TEST_OPENADR3_LOG_LEVEL:-info}
+    ports:
+      - "127.0.0.1:8082:8080"
+
   # Drives the worker through the database, as the API does, and the test
   # VTN through its control API, as a utility does. Each test creates its
   # own connections and deletes them afterwards.
@@ -120,6 +142,25 @@ services:
       # The worker's public key, to seal SolarNetwork secrets for it.
       E2E_WORKER_PUBLIC_KEY: ${GRID_SERVICES_PUBLIC_KEY:-4tVVc3eYLH+j0lCc6w56DWvLLZ7qIwuecQJZFB21kmg=}
     command: ["pytest"]
+
+  # The same for openadr3 connections, against the OpenADR 3 test VTN. Each
+  # test creates its own OAuth client, program and connection on it.
+  e2e-openadr3:
+    profiles: ["e2e"]
+    image: grid-services-test-openadr3:latest
+    depends_on:
+      worker:
+        condition: service_started
+      test-openadr3:
+        condition: service_healthy
+    environment:
+      E2E_DATABASE_URL: postgresql://grid_services:grid_services@db:5432/grid_services
+      E2E_VTN_URL: http://test-openadr3:8080
+      E2E_VTN_CONTROL_URL: http://test-openadr3:8080
+      # The worker's public key, to seal OAuth client and SolarNetwork
+      # secrets for it.
+      E2E_WORKER_PUBLIC_KEY: ${GRID_SERVICES_PUBLIC_KEY:-4tVVc3eYLH+j0lCc6w56DWvLLZ7qIwuecQJZFB21kmg=}
+    command: ["pytest", "e2e"]
 
   # Throwaway database for the integration tests, which drop and recreate
   # its schema. Never point the tests at a real database.
