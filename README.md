@@ -187,8 +187,9 @@ dbmate --env=GRID_SERVICES_DATABASE_URL --migrations-dir=/app/db/migrations --no
 ```
 
 We deploy on Render, as `render.yaml` describes. `master` deploys to
-Production and `stage` to Test once CI passes. Test also runs both test
-servers.
+Production and `stage` to Test once CI passes. Test also runs the OpenADR
+2.0b test VTN and the CSIP-AUS test server. The OpenADR 3 test VTN
+(`test-openadr3`) is not in `render.yaml`; it runs only locally and in CI.
 
 For each environment, once:
 

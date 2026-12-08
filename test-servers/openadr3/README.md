@@ -18,6 +18,9 @@ From the repository root:
 docker compose up --build test-openadr3
 ```
 
+It runs only locally and in CI; unlike the other two test servers, it is
+not deployed to Render's Test environment.
+
 The page and control API are on <http://127.0.0.1:8082>. Give a
 connection this `vtn_url`:
 
@@ -170,9 +173,10 @@ docker compose --profile e2e run --rm e2e-openadr3
 `e2e/test_registration.py`, `e2e/test_events.py` and `e2e/test_reports.py`
 cover tokens and registration, events (new, changed, deleted, targeted,
 paged, refused, and token expiry and refusal), and reports read from the
-fake SolarNetwork. Each test makes its own OAuth client, program, ven and
-connection with unique names, sets only its own client's switches, names
-its client in every fault, and deletes what it made afterwards, so the
+fake SolarNetwork. Each test makes its own OAuth client, program, ven,
+connection and SolarNetwork stream with unique names, sets only its own
+client's switches, names its client in every fault, and deletes what it
+made afterwards (a stream is emptied), so the
 suite is safe to run against a database, worker and VTN other people are
 using. Deleting connections needs more than the API role's grants, though.
 The suite is configured through the environment; see `e2e/conftest.py`.
