@@ -12,9 +12,9 @@
 #
 # Postgres is published on 127.0.0.1:5433 so the API or psql can reach it,
 # the test VTN on 127.0.0.1:8080, the CSIP-AUS test server on
-# 127.0.0.1:8081 and the OpenADR 3 test VTN on 127.0.0.1:8082. The migrate service runs the same dbmate command as a
-# Render deploy. CACTUS runs from test-servers/cactus, each test in a stack
-# of its own.
+# 127.0.0.1:8081 and the OpenADR 3 test VTN on 127.0.0.1:8082. The migrate
+# service runs the same dbmate command as a Render deploy. CACTUS runs from
+# test-servers/cactus, each test in a stack of its own.
 
 name: grid-services
 

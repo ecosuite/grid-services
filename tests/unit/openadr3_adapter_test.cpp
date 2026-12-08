@@ -536,6 +536,25 @@ TEST_F(Openadr3AdapterTest, EventSkippedByPagingRaceIsNotCancelled) {
   EXPECT_EQ(stored("event-1")->modificationNumber, 1);
 }
 
+TEST_F(Openadr3AdapterTest, EventMovedToAnotherProgramIsCancelled) {
+  registerAdapter();
+  poll({upcoming()});
+  const auto moved = fixtures::simpleEvent(
+      "event-1", "2026-12-08T11:00:00.000Z", "PT1H", {1, 2}, "program-2");
+  rest->on(eventKey("event-1"), moved.dump());
+
+  const auto result = poll({});
+
+  EXPECT_EQ(rest->count(eventKey("event-1")), 1u);
+  EXPECT_EQ(stored("event-1")->status, ProgramStatus::Cancelled);
+  EXPECT_EQ(result.summary,
+            "Received events from the program (1 changed, 0 ignored)");
+  EXPECT_TRUE(logged("Event event-1 moved to another program"));
+
+  EXPECT_FALSE(poll({}).summary);
+  EXPECT_EQ(rest->count(eventKey("event-1")), 1u) << "it is no longer open";
+}
+
 TEST_F(Openadr3AdapterTest, ConfirmationsAreCappedPerPoll) {
   registerAdapter();
   std::vector<json> listed;
@@ -824,6 +843,23 @@ TEST_F(Openadr3AdapterTest, PagedEventsAreAllRead) {
   EXPECT_EQ(pages[2].target, fixtures::basePath +
                                  "/events?programID=program-1&skip=60&"
                                  "limit=50");
+}
+
+TEST_F(Openadr3AdapterTest, IncompleteEventListingIsNotedOnce) {
+  registerAdapter();
+  // A VTN that ignores skip repeats its first page.
+  list(events, {upcoming()});
+
+  const auto result = poll({upcoming()});
+
+  EXPECT_EQ(result.summary,
+            "Received events from the program (1 changed, 0 ignored); the "
+            "VTN's event list could not be read completely (the VTN repeated "
+            "a page), so events missing from it are confirmed one at a time");
+  EXPECT_TRUE(stored("event-1"));
+
+  list(events, {upcoming()});
+  EXPECT_FALSE(poll({upcoming()}).summary) << "the note is given once";
 }
 
 // ---------------------------------------------------------------------------
