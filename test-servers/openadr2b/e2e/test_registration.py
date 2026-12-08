@@ -73,7 +73,8 @@ def test_program_requests_reregistration(registered, vtn):
     # Registering again references the current registration (rule 402).
     request = vtn.wait_for_message(registered.ven_name, "oadrCreatePartyRegistration", after)
     assert request["payload"]["registration_id"] == registration_id
-    registered.wait_for_activity("The program asked this connection to register again")
+    registered.wait_for_activity("The program requested re-registration")
+    registered.wait_for_activity("Registering again")
     state = wait_for(lambda: registered.state()["registration"] == "registered"
                      and registered.state(), "the connection to be registered again", vtn.timeout)
     assert state["registration_id"] == registration_id

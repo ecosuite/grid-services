@@ -31,7 +31,8 @@ def test_event_is_stored_and_answered(registered, vtn):
     response = vtn.wait_for_response(registered.ven_name, event["event_id"], 0)
     assert response["opt"] == "optIn"
     [sent] = registered.responses(row["id"])
-    assert (sent["opt"], sent["modification_number"], sent["status"]) == ("in", 0, "sent")
+    assert (sent["response"], sent["modification_number"], sent["status"]) == (
+        "opt_in", 0, "sent")
 
 
 def test_default_opt_out(make_connection, vtn):
