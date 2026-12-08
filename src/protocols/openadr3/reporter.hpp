@@ -55,8 +55,9 @@ private:
   void send(const ReportRow &row, const Program &program,
             const std::string &venName, Timestamp now, bool &posting,
             ProgramEventSink &sink);
-  // Whether the VTN already has the report, which it then becomes.
-  bool foundOnVtn(const ReportRow &row, const std::string &venName);
+  // This VEN's report of the row's name and event, if the VTN lists one.
+  std::optional<nlohmann::json> findOnVtn(const ReportRow &row,
+                                          const std::string &venName);
   void update(const ReportRow &row, ReportStatus status, int attempts,
               bool outcomeUnknown, std::optional<Timestamp> dueAt,
               std::optional<std::string> vtnReportId,

@@ -448,18 +448,73 @@ TEST_F(Openadr3ReporterTest, ConflictCountsAsSent) {
   planned();
   meterReadings();
   rest->queue(postReport, response(409, fixtures::problem(409, "Conflict")));
+  list(listReports, {report("report-7")});
   clock = ready;
 
   EXPECT_FALSE(runDueWork());
 
+  EXPECT_EQ(rest->count(listReports), 2u) << "a page, then the empty one";
   const auto sent = row();
   EXPECT_EQ(sent.status, ReportStatus::Sent);
   EXPECT_FALSE(sent.outcomeUnknown);
+  EXPECT_EQ(sent.vtnReportId, "report-7");
   EXPECT_EQ(sent.message, "the VTN already has this report");
   const auto delivered = deliveries();
   ASSERT_EQ(delivered.size(), 1u);
   EXPECT_TRUE(delivered[0].ok);
   EXPECT_EQ(delivered[0].responseCode, "409");
+  EXPECT_EQ(delivered[0].exchange.size(), 6u)
+      << "the post, then the lookup's two pages";
+}
+
+TEST_F(Openadr3ReporterTest, ConflictOverAnotherVensReportFails) {
+  planned();
+  meterReadings();
+  // The VTN keeps report names unique among its VENs, and another VEN of
+  // the event has posted this one.
+  rest->queue(postReport, response(409, fixtures::problem(409, "Conflict")));
+  list(listReports,
+       {fixtures::report("report-5", "event-1-d0-r0", "event-1", "other-ven")});
+  clock = ready;
+
+  EXPECT_FALSE(runDueWork()) << "the VTN answered; nothing to retry";
+
+  const auto failed = row();
+  EXPECT_EQ(failed.status, ReportStatus::Failed);
+  EXPECT_FALSE(failed.outcomeUnknown);
+  EXPECT_FALSE(failed.vtnReportId);
+  EXPECT_EQ(failed.message,
+            "POST /reports gave 409: Conflict; the VTN has a report of this "
+            "name, but does not list it as this VEN's");
+  const auto delivered = deliveries();
+  ASSERT_EQ(delivered.size(), 1u);
+  EXPECT_FALSE(delivered[0].ok);
+  EXPECT_EQ(delivered[0].responseCode, "409");
+
+  // When the VTN's reports cannot be read, it is looked for again later.
+  reset();
+  planned();
+  meterReadings();
+  rest->queue(postReport, response(409, fixtures::problem(409, "Conflict")));
+  rest->queue(listReports, response(500, fixtures::problem(500, "Broken")));
+  clock = ready;
+
+  EXPECT_TRUE(runDueWork());
+
+  EXPECT_EQ(row().status, ReportStatus::Pending);
+  EXPECT_TRUE(row().outcomeUnknown);
+  ASSERT_EQ(deliveries().size(), 1u);
+  EXPECT_EQ(deliveries()[0].responseCode, "409");
+  EXPECT_EQ(deliveries()[0].message,
+            "POST /reports gave 409: Conflict; looking for the report failed: "
+            "GET /reports gave 500: Broken");
+
+  list(listReports, {report("report-7")});
+  clock = ready + 60s;
+  EXPECT_FALSE(runDueWork());
+  EXPECT_EQ(row().status, ReportStatus::Sent);
+  EXPECT_EQ(row().vtnReportId, "report-7");
+  EXPECT_EQ(rest->count(postReport), 1u);
 }
 
 TEST_F(Openadr3ReporterTest, BadRequestFails) {

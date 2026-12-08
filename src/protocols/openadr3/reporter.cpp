@@ -140,8 +140,12 @@ void Reporter::send(const ReportRow &row, const Program &program,
            std::nullopt, row.vtnReportId, "the report covers no intervals");
     return;
   }
-  if (row.outcomeUnknown && foundOnVtn(row, venName)) {
-    return;
+  if (row.outcomeUnknown) {
+    if (const auto found = findOnVtn(row, venName)) {
+      update(row, ReportStatus::Sent, row.attempts, false, std::nullopt,
+             objectId(*found), "found on the VTN");
+      return;
+    }
   }
 
   auto &reader = *setup_.reader;
@@ -232,11 +236,25 @@ void Reporter::send(const ReportRow &row, const Program &program,
          now + retryDelay(attempts), row.vtnReportId, "sending");
   posting = true;
 
+  // The response code is the post's, taken with its exchange before the
+  // VTN's reports are looked up after a 409.
+  const auto takeExchange = [&] {
+    auto taken = client_.takeExchange();
+    if (!delivery.responseCode) {
+      delivery.responseCode = lastStatus(taken);
+    }
+    if (!delivery.exchange.is_array()) {
+      delivery.exchange = std::move(taken);
+    } else if (taken.is_array()) {
+      for (auto &entry : taken) {
+        delivery.exchange.push_back(std::move(entry));
+      }
+    }
+  };
   const auto deliver = [&](bool ok, const std::string &message) {
     delivery.ok = ok;
     delivery.message = message;
-    delivery.exchange = client_.takeExchange();
-    delivery.responseCode = lastStatus(delivery.exchange);
+    takeExchange();
     sink.reportDelivered(delivery);
   };
   const auto failed = [&](const AdapterError &error) {
@@ -245,14 +263,11 @@ void Reporter::send(const ReportRow &row, const Program &program,
            row.vtnReportId, std::string(error.what()));
   };
   json answer;
+  std::optional<std::string> conflict;
   try {
     answer = client_.post("/reports", body);
-  } catch (const Conflict &) {
-    const std::string already = "the VTN already has this report";
-    deliver(true, already);
-    update(row, ReportStatus::Sent, attempts, false, std::nullopt,
-           row.vtnReportId, already);
-    return;
+  } catch (const Conflict &error) {
+    conflict = error.what();
   } catch (const BadRequest &error) {
     failed(error);
     return;
@@ -271,12 +286,46 @@ void Reporter::send(const ReportRow &row, const Program &program,
     deliver(false, error.what());
     throw;
   }
+  if (conflict) {
+    // The VTN may keep report names unique among all its VENs, so a 409
+    // means it has this report only if it lists it as this VEN's.
+    takeExchange();
+    std::optional<json> found;
+    try {
+      found = findOnVtn(row, venName);
+    } catch (const AdapterError &error) {
+      if (error.kind() != AdapterError::Kind::Stopped) {
+        deliver(false, *conflict + "; looking for the report failed: " +
+                           error.what());
+      }
+      throw;
+    } catch (const std::exception &error) {
+      deliver(false,
+              *conflict + "; looking for the report failed: " + error.what());
+      throw;
+    }
+    if (found) {
+      const std::string already = "the VTN already has this report";
+      deliver(true, already);
+      update(row, ReportStatus::Sent, attempts, false, std::nullopt,
+             objectId(*found), already);
+    } else {
+      const auto why = *conflict +
+                       "; the VTN has a report of this name, but does not "
+                       "list it as this VEN's";
+      deliver(false, why);
+      update(row, ReportStatus::Failed, attempts, false, std::nullopt,
+             row.vtnReportId, why);
+    }
+    return;
+  }
   deliver(true, "");
   update(row, ReportStatus::Sent, attempts, false, std::nullopt,
          objectId(answer), std::nullopt);
 }
 
-bool Reporter::foundOnVtn(const ReportRow &row, const std::string &venName) {
+std::optional<json> Reporter::findOnVtn(const ReportRow &row,
+                                        const std::string &venName) {
   const auto listing = client_.list(
       "/reports", {{"eventID", row.programEventId}, {"clientName", venName}});
   // Every VEN of the event uses the same names, and the VTN may not filter
@@ -291,12 +340,10 @@ bool Reporter::foundOnVtn(const ReportRow &row, const std::string &venName) {
     if (item.is_object() && is(item, "reportName", row.reportName) &&
         is(item, "clientName", venName) &&
         is(item, "eventID", row.programEventId)) {
-      update(row, ReportStatus::Sent, row.attempts, false, std::nullopt,
-             objectId(item), "found on the VTN");
-      return true;
+      return std::optional<json>(std::in_place, item);
     }
   }
-  return false;
+  return std::nullopt;
 }
 
 void Reporter::update(const ReportRow &row, ReportStatus status, int attempts,

@@ -225,8 +225,8 @@ A report's `status` is:
 | Status | Meaning |
 | --- | --- |
 | `pending` | Waiting until `due_at` |
-| `sent` | The VTN took it, or already had it (409) |
-| `failed` | The VTN refused it (400, 403 or 404), or it wasn't sent within 24 hours of its data being ready |
+| `sent` | The VTN took it, or already had it (a 409, and the VTN lists this VEN's report of that name) |
+| `failed` | The VTN refused it (400, 403 or 404, or a 409 for a report of that name it doesn't list as this VEN's), or it wasn't sent within 24 hours of its data being ready |
 | `skipped` | The connection can't send it. Planned again when the event or the report points change |
 | `cancelled` | Its event was withdrawn, moved to another program, stopped targeting the VEN, is no longer shown to the VEN or was changed into one the worker can't act on, or the connection now follows another program. Planned again if the event comes back |
 
@@ -235,9 +235,10 @@ When the VTN fails transiently (no answer, 408, 425, 429 or 5xx), the
 other reports due are not tried that round; they wait a minute.
 Before each post the row is marked `outcome_unknown`. While that is set,
 the worker looks for the report on the VTN with `GET /reports` before
-posting it again, so a lost answer or a crash never sends it twice. Only
-a listed report with the same `reportName`, this VEN's `clientName` and the
-same `eventID` counts.
+posting it again, so a lost answer or a crash never sends it twice. It
+looks after a 409 too, as every VEN of an event uses the same report
+names. Only a listed report with the same `reportName`, this VEN's
+`clientName` and the same `eventID` counts.
 
 Reports are sent whatever the connection's participation and the event's
 opt, because the VTN asked for the data. They also survive unregistering:
@@ -303,8 +304,9 @@ contract for 3.0.1 wins over the 3.0.0 Definition where they disagree.
     `intervalPeriod`. `readingType` defaults to `DIRECT_READ`.
     `clientName` is the VEN name.
 15. **A15 Posting reports.** The VEN never uses PUT. Each report is a new
-    POST, a 409 means the VTN already has it, and a report whose earlier
-    outcome is unknown is looked for on the VTN before it is posted again.
+    POST. A 409 means the VTN already has it if the VTN lists it as this
+    VEN's, and a report whose earlier outcome is unknown is looked for on
+    the VTN before it is posted again.
 16. **A16 Losing the registration.** A 404 for the VEN object cancels the
     registration, like a 2.0b `oadrCancelPartyRegistration`. A 404 for the
     program registers again, in case it was redeployed under the same name.
