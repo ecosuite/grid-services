@@ -3,95 +3,88 @@
 [![CI](https://github.com/ecosuite/grid-services/actions/workflows/ci.yml/badge.svg)](https://github.com/ecosuite/grid-services/actions/workflows/ci.yml)
 
 grid-services connects Ecosuite sites to utility and demand response
-programs. It is a single worker process. For each site it registers with
-the program, polls it for events and controls, answers them, and sends back
-the site's telemetry.
+programs. For each site it registers with the program, polls it for events
+and limits, answers them, and reports the site's telemetry back.
 
-It speaks two protocols:
+It is a single worker process, and it is open source under the MIT License.
 
-- [OpenADR 2.0b](src/protocols/openadr2b/README.md), as a virtual VEN.
-- [CSIP-AUS](src/protocols/csipaus/README.md) v1.1a and v1.2, the
-  Australian profile of IEEE 2030.5, as a utility client. We test it
-  against ANU's CACTUS conformance harness.
+![Where each protocol sits: OpenADR and CSIP-AUS between program servers and grid-services, DNP3 and SunSpec Modbus at SolarNetwork](assets/protocols.svg)
 
-The worker talks to the rest of Ecosuite only through Postgres. It has no
-inbound ports, and everything it needs to pick up where it left off is in
-the database, so you can restart it at any time.
+Each protocol is spoken on one link, shown in colour. grid-services
+handles the ones that face a program's server, and turns them into the same
+events and limits for Ecosuite whichever program they came from.
+[SolarNetwork](https://solarnetwork.net) handles the ones at the site:
+SunSpec Modbus to the devices and DNP3 to a utility's SCADA. It also
+supplies the telemetry that grid-services reports back.
+
+## Protocols
+
+| Protocol | Role | Details |
+| --- | --- | --- |
+| [OpenADR 2.0b](src/protocols/openadr2b/README.md) | Virtual end node (VEN) | Simple HTTP pull. Events, opt in and out, and telemetry and history reports |
+| [CSIP-AUS](src/protocols/csipaus/README.md) v1.1a and v1.2 | IEEE 2030.5 utility client | Registration, dynamic operating envelopes with program primacy, DER capability, settings and status, and readings |
+| OpenADR 3.0 | Virtual end node (VEN) | In testing |
+
+These run on the client side: the worker connects to a program's server and
+is not one itself. We test CSIP-AUS against ANU's
+[CACTUS](test-servers/cactus/README.md) conformance harness.
+
+A protocol is an adapter in `src/protocols`, with its own tables. The
+runner, the events and the telemetry are shared, so adding one doesn't
+touch the others.
 
 ## How it works
 
-A supervisor watches the `connections` table and keeps one runner thread
-going for each enabled connection. A runner carries out its connection's
-commands, polls the program, and keeps `connection_state` up to date. The
-protocol details live in an adapter, which turns what the program sends
-into the shared tables. Each runner holds a Postgres advisory lock on its
-connection, so two workers never run the same one.
+The worker talks to the rest of Ecosuite only through Postgres. Ecosuite
+writes connections, credentials and commands. The worker writes back
+connection health, events, the limits in force and a record of every
+report it sent.
 
 The worker stops at "event written to the database". Deciding what a site
-should do about an event, and telling the site to do it, is Ecosuite's job.
+does about an event, and telling the site to do it, is Ecosuite's job.
 
-Telemetry comes from SolarNetwork. Client keys and SolarNetwork tokens are
-sealed with the worker's public key before they go into the database, and
-only the worker can open them.
+Each enabled connection gets its own runner thread, which polls at the rate
+the program asks for. That is the VTN's poll interval for OpenADR, and each
+resource's `pollRate` for CSIP-AUS, 900 seconds when the server gives none.
 
-The code is laid out like this:
+## Security
 
-- `src/core` has the protocol-neutral pieces: the runner, the event sink,
-  and the adapter and store interfaces. It depends on neither Postgres nor
-  any protocol, and the build enforces that.
-- `src/protocols/<protocol>` has one protocol's adapter and its tables.
-- `src/store` is all of the SQL.
-- `src/datum` reads SolarNetwork, and `src/crypto` handles sealed secrets.
-- `db/migrations` is the database schema, as dbmate migrations.
-- `tests` has the unit tests (with an in-memory store) and the Postgres
-  integration tests.
-- `test-servers` has a test server for each protocol, the end-to-end
-  suites, and the CACTUS harness.
-- `vendor` has EPRI's liboadr, the IEEE 2030.5 and CSIP-AUS bindings, and
-  the CodeSynthesis XSD runtime. We maintain all of it ourselves.
+- **No inbound ports.** The worker only makes outbound HTTPS connections,
+  and the API reaches it only through the database.
+- **TLS 1.2 or newer**, with the cipher suites each standard asks for:
+  `ECDHE-ECDSA-AES128-CCM8` for IEEE 2030.5, and the OpenADR 2.0b profile's
+  AES-128 SHA-256 suites.
+- **X.509 certificates in both directions.** The server's certificate is
+  checked against the CA you give each connection. The worker presents a
+  client certificate, which CSIP-AUS requires and OpenADR allows. A
+  CSIP-AUS device's identity, its LFDI, is derived from that certificate.
+- **Secrets are sealed at rest.** Client keys and SolarNetwork tokens are
+  encrypted with the worker's public key (libsodium `crypto_box_seal`)
+  before they reach the database. Only the worker can open them, so the API
+  and a database backup can't.
+- **Least privilege.** The API logs in as its own Postgres role, with
+  [grants](#deploying) on only the tables it uses.
+- **An audit trail.** The `activity` table records who did what to each
+  connection and event, with the raw protocol exchange. `report_deliveries`
+  records every report sent.
 
-## The database
+## Reliability
 
-The worker owns the database, and the migrations are its contract with
-Ecosuite. Ecosuite's API writes connections, their settings, credentials,
-telemetry points and commands. The worker writes connection state, events,
-answers, activity and report deliveries. The migrations comment the tables
-and their less obvious columns, so `\d+` in psql is a good reference.
-
-A few rules for clients:
-
-- Insert a connection and its protocol settings in one transaction.
-- Change configuration by updating rows. A trigger tells the worker, and it
-  restarts the connection.
-- Seal client keys and SolarNetwork secrets with libsodium's
-  `crypto_box_seal` and the worker's public key, as base64.
-  `grid-services seal PUBLIC_KEY < key.pem` does the same thing.
-- Send commands (`register`, `unregister`, `test`, `pause`, `resume`,
-  `opt_out`, `opt_in`, `reload_config`) by inserting into
-  `connection_commands`, and wait for the result by listening or polling.
-  By default, a command still pending after two minutes fails.
-- Retire a connection by archiving it, or stop it for now by disabling it.
-  Either way the worker unregisters it first, where the protocol allows.
-- Read events through the `event_state` view, and health through
-  `connection_health`.
-
-`site_id` is Ecosuite's site id and the key everything joins on.
-`site_code` is only for display, because codes repeat across projects.
-
-The worker sends Postgres notifications when things change. Each one's
-payload is a single id:
-
-| Channel | Sent when |
-| --- | --- |
-| `grid_services_config` | A connection or its settings changed |
-| `grid_services_commands` | A command was inserted |
-| `grid_services_command_results` | A command finished |
-| `grid_services_events` | An event changed or was deleted |
-| `grid_services_health` | A connection's health may have changed |
-| `grid_services_reports` | A report request started or ended, or a report was sent |
-| `grid_services_limits` | A CSIP-AUS connection's caps changed |
-
-Notifications aren't queued, so read the tables once after you connect.
+- **Restart at any time.** Everything the worker needs to carry on is in
+  the database, and it compares each poll against what's stored, so a
+  restart loses nothing.
+- **Standby workers.** Each runner holds a Postgres advisory lock on its
+  connection. A second worker waits, and takes the connection over if the
+  first one stops.
+- **Failures are retried.** A failed poll is retried with exponential
+  backoff and jitter, from 5 seconds up to 5 minutes. CSIP-AUS uses the
+  retry schedule its own guide gives. Errors that need an operator stop the
+  retries and show up in `connection_health`.
+- **Limits outlive the connection.** If a CSIP-AUS server can't be reached,
+  the stored controls keep running, then the program's defaults.
+- **Bad data is refused, not guessed at.** The worker rejects an event it
+  can't act on, and any CSIP-AUS document it doesn't fully understand,
+  because skipping part of one could hide a limit.
 
 ## Running it locally
 
@@ -104,9 +97,11 @@ TEST_VTN_REPORT_SECONDS=5 docker compose --profile e2e run --rm e2e  # OpenADR e
 docker compose run --rm worker grid-services keygen                  # a new worker key pair
 ```
 
-Postgres is on `127.0.0.1:5433` (database, user and password are all
-`grid_services`). The OpenADR test VTN is on <http://127.0.0.1:8080> and
-the CSIP-AUS test server on <http://127.0.0.1:8081>.
+| Service | Address |
+| --- | --- |
+| Postgres | `127.0.0.1:5433`. Database, user and password are all `grid_services` |
+| OpenADR test VTN | <http://127.0.0.1:8080> |
+| CSIP-AUS test server | <http://127.0.0.1:8081> |
 
 The integration tests drop the schema in `GRID_SERVICES_TEST_DATABASE_URL`,
 so never point that at a real database.
@@ -121,17 +116,60 @@ so never point that at a real database.
 | `GRID_SERVICES_LOG_LEVEL` | `trace`, `debug`, `info`, `warn` or `error` |
 | `GRID_SERVICES_CSIPAUS_PEN` | Your IANA Private Enterprise Number, used in CSIP-AUS reading mRIDs. Defaults to 0 |
 
+## Using the database
+
+The migrations in `db/migrations` are the worker's contract with its
+clients. They comment the tables and their less obvious columns, so `\d+`
+in psql is a good reference.
+
+To set up and run a connection:
+
+1. Insert the connection and its protocol settings in one transaction.
+   `site_id` is Ecosuite's site id and the key everything joins on.
+   `site_code` is only for display, because codes repeat across projects.
+2. Seal client keys and SolarNetwork secrets with the worker's public key,
+   as base64. `grid-services seal PUBLIC_KEY < key.pem` does it for you.
+3. Send a command by inserting into `connection_commands`: `register`,
+   `unregister`, `test`, `pause`, `resume`, `opt_out`, `opt_in` or
+   `reload_config`. Wait for the result by listening or polling. A command
+   still pending after two minutes fails.
+4. Read events from the `event_state` view and health from
+   `connection_health`.
+
+To change configuration, update the rows. A trigger tells the worker, and
+it restarts the connection. To stop a connection, disable it, or archive it
+to retire it. Either way the worker unregisters it first, where the
+protocol allows.
+
+The worker sends a Postgres notification when something changes. Each
+payload is a single id:
+
+| Channel | Sent when |
+| --- | --- |
+| `grid_services_config` | A connection or its settings changed |
+| `grid_services_commands` | A command was inserted |
+| `grid_services_command_results` | A command finished |
+| `grid_services_events` | An event changed or was deleted |
+| `grid_services_health` | A connection's health may have changed |
+| `grid_services_reports` | A report request started or ended, or a report was sent |
+| `grid_services_limits` | A CSIP-AUS connection's caps changed |
+
+Notifications aren't queued, so read the tables once after you connect.
+
 ## Deploying
 
-We deploy on Render, and `render.yaml` describes it. `master` deploys to
-Production and `stage` to Test once CI passes, and Test also runs both
-test servers. Anywhere else, the `Dockerfile` builds the worker image,
-which includes dbmate and the migrations. Run the migrations in that image
-before each new version starts:
+The `Dockerfile` builds the worker image, which runs anywhere Docker and
+Postgres do: a managed cloud, your own cloud account, or on premises. The
+image includes dbmate and the migrations. Run them before each new version
+starts:
 
 ```sh
 dbmate --env=GRID_SERVICES_DATABASE_URL --migrations-dir=/app/db/migrations --no-dump-schema up
 ```
+
+We deploy on Render, as `render.yaml` describes. `master` deploys to
+Production and `stage` to Test once CI passes. Test also runs both test
+servers.
 
 For each environment, once:
 
@@ -156,27 +194,30 @@ For each environment, once:
 
    Extend the grants when a migration adds a table.
 
+## Developing
+
+| Path | Contents |
+| --- | --- |
+| `src/core` | The runner, the event sink, and the adapter and store interfaces. It depends on neither Postgres nor any protocol, and the build enforces that |
+| `src/protocols/<protocol>` | One protocol's adapter and its tables |
+| `src/store` | All of the SQL |
+| `src/datum`, `src/crypto` | The SolarNetwork reader, and sealed secrets |
+| `db/migrations` | The schema, as dbmate migrations |
+| `tests` | Unit tests with an in-memory store, and the Postgres integration tests |
+| `test-servers` | A test server for each protocol, the end-to-end suites, and the CACTUS harness |
+| `vendor` | EPRI's liboadr, the IEEE 2030.5 and CSIP-AUS bindings, and the CodeSynthesis XSD runtime. We maintain all of it ourselves |
+
+CI runs the unit, integration and end-to-end tests on every push and pull
+request, and the integration tests run every migration up and down. The
+CACTUS harness takes much longer, so you run it by hand.
+
+Some checks validate documents against IEEE's `sep.xsd`. IEEE doesn't allow
+it to be redistributed, so it isn't in this repository, and those checks
+are skipped when it's missing.
+
 To add a migration, create a new timestamped file in `db/migrations` with
 `-- migrate:up` and `-- migrate:down` sections. Never edit one that has
 already run somewhere shared.
-
-## Tests
-
-CI runs these on every push and pull request:
-
-- `liboadr_tests` and `csipaus_tests`, for the vendored library and the
-  CSIP-AUS bindings.
-- `grid_services_tests`, the worker's unit tests and the Postgres
-  integration tests, which also run every migration up and down.
-- The end-to-end suite in `test-servers/openadr2b`, and the CSIP-AUS test
-  server's own tests.
-
-The [CACTUS harness](test-servers/cactus/README.md) takes much longer, so
-you run it by hand.
-
-Some checks validate documents against IEEE's `sep.xsd`. IEEE doesn't
-allow it to be redistributed, so it isn't in this repository, and those
-checks are skipped when it's missing.
 
 ## License
 
