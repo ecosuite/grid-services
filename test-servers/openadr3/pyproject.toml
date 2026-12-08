@@ -1,0 +1,29 @@
+[project]
+name = "test-openadr3"
+version = "0.1.0"
+description = "An OpenADR 3.0.1 test VTN with a control API, and the grid-services end-to-end tests that drive it"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "aiohttp>=3.9,<4",
+    "test-common",
+]
+
+[dependency-groups]
+test = [
+    "test-common[e2e]",
+    "pytest-aiohttp>=1.0,<2",
+]
+
+[tool.uv]
+default-groups = ["test"]
+package = false
+
+[tool.uv.sources]
+test-common = { path = "../common", editable = true }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra -p no:cacheprovider"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
