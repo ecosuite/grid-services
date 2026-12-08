@@ -12,7 +12,8 @@
 namespace grid_services::testing {
 
 // A datum reader over datums a test puts in, per stream. Set `failure` to
-// make every read fail with that message.
+// make every read fail with that message, or `listFailure` to make only
+// list() fail.
 class FakeDatumReader : public datum::DatumReader {
 public:
   using Stream = std::pair<datum::NodeId, std::string>;
@@ -27,6 +28,9 @@ public:
                                  datum::Timestamp start,
                                  datum::Timestamp end) override {
     throwIfFailing();
+    if (listFailure) {
+      throw datum::DatumError(*listFailure);
+    }
     listCalls.push_back({nodeId, sourceId, start, end});
     std::vector<datum::Datum> found;
     for (const auto &datum : streams_[{nodeId, sourceId}]) {
@@ -76,6 +80,7 @@ public:
   };
 
   std::optional<std::string> failure;
+  std::optional<std::string> listFailure;
   std::vector<ListCall> listCalls;
 
 private:

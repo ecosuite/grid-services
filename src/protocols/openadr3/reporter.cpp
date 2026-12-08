@@ -91,9 +91,9 @@ void Reporter::sendDue(const Program &program, const std::string &venName,
            row.vtnReportId, "retrying: " + why);
     failures.push_back("report " + row.reportName + ": " + why);
     if (transient) {
-      // The VTN is failing: the rest are not tried now, each waiting on it
-      // in turn, but after the shortest retry delay, so that a report the
-      // VTN fails on alone does not hold them back for longer.
+      // The VTN or SolarNetwork is failing: the rest are not tried now, each
+      // waiting on it in turn, but after the shortest retry delay, so that a
+      // report that fails alone does not hold them back for longer.
       for (auto held = rows.begin() + static_cast<std::ptrdiff_t>(i) + 1;
            held != rows.end(); ++held) {
         update(*held, ReportStatus::Pending, held->attempts,
@@ -183,20 +183,20 @@ void Reporter::send(const ReportRow &row, const Program &program,
   // the first.
   const auto readFrom = from - std::chrono::seconds(first.durationSeconds);
   const auto readTo = to + std::chrono::seconds(1);
-  std::optional<std::vector<datum::Datum>> datums;
+  std::vector<datum::Datum> datums;
   const auto listed =
       reader.describeList(source.nodeId, source.sourceId, readFrom, readTo);
   try {
     datums = reader.list(source.nodeId, source.sourceId, readFrom, readTo);
     delivery.reads.push_back(readRecord(source.nodeId, source.sourceId,
-                                        "list", listed, datums->size(),
+                                        "list", listed, datums.size(),
                                         std::nullopt,
                                         std::make_pair(from, to)));
   } catch (const datum::DatumError &error) {
-    delivery.reads.push_back(readRecord(source.nodeId, source.sourceId,
-                                        "list", listed, std::nullopt,
-                                        std::string(error.what()),
-                                        std::make_pair(from, to)));
+    // Tried again later, as the datums may well be there: a report once
+    // sent is final, so it is not sent without them.
+    throw AdapterError::transient("SolarNetwork could not be read: " +
+                                  std::string(error.what()));
   }
 
   const auto resource =
@@ -205,9 +205,7 @@ void Reporter::send(const ReportRow &row, const Program &program,
   for (const auto &interval : row.intervals) {
     const auto start = interval.start;
     const auto end = start + std::chrono::seconds(interval.durationSeconds);
-    auto sample =
-        datums ? datum::reduceWindow(*datums, source, start, end)
-               : datum::Sample{std::nullopt, datum::Quality::Unreadable};
+    auto sample = datum::reduceWindow(datums, source, start, end);
     if (sample.value) {
       *sample.value *= point->factor;
     }

@@ -396,6 +396,54 @@ TEST_F(Openadr3ReporterTest, WaitsForDatumsThenSendsMissingAfterTheWait) {
   EXPECT_EQ(delivered[0].payload[0]["quality"], "no_value");
 }
 
+TEST_F(Openadr3ReporterTest, FailedReadIsRetriedNotSentAsMissing) {
+  planned();
+  meterReadings();
+  // SolarNetwork shows the datums have arrived, then fails to list them.
+  reader->listFailure = "SolarNetwork gave 503";
+  clock = ready;
+
+  const auto error = runDueWork();
+
+  ASSERT_TRUE(error);
+  EXPECT_EQ(error->kind(), AdapterError::Kind::Transient);
+  EXPECT_STREQ(error->what(), "report event-1-d0-r0: SolarNetwork could not "
+                              "be read: SolarNetwork gave 503");
+  EXPECT_EQ(rest->count(postReport), 0u) << "a report once sent is final";
+  EXPECT_TRUE(deliveries().empty());
+  const auto retrying = row();
+  EXPECT_EQ(retrying.status, ReportStatus::Pending);
+  EXPECT_EQ(retrying.attempts, 1);
+  EXPECT_FALSE(retrying.outcomeUnknown);
+  EXPECT_EQ(retrying.dueAt, ready + 60s);
+  EXPECT_EQ(retrying.message, "retrying: SolarNetwork could not be read: "
+                              "SolarNetwork gave 503");
+
+  // Once it reads, the values are sent.
+  reader->listFailure.reset();
+  clock = ready + 60s;
+  EXPECT_FALSE(runDueWork());
+  const auto posts = rest->requestsTo(postReport);
+  ASSERT_EQ(posts.size(), 1u);
+  const auto intervals =
+      json::parse(posts[0].body)["resources"][0]["intervals"];
+  EXPECT_EQ(intervals[0]["payloads"][0],
+            fixtures::payload("USAGE", json::array({1.234})));
+  EXPECT_EQ(row().status, ReportStatus::Sent);
+
+  // An outage past the wait for datums is retried too.
+  reset();
+  planned();
+  meterReadings();
+  reader->failure = "SolarNetwork is down";
+  clock = ready + options.reportDatumWait;
+  EXPECT_TRUE(runDueWork());
+  EXPECT_EQ(rest->count(postReport), 0u);
+  EXPECT_EQ(row().status, ReportStatus::Pending);
+  EXPECT_EQ(row().message, "retrying: SolarNetwork could not be read: "
+                           "SolarNetwork is down");
+}
+
 TEST_F(Openadr3ReporterTest, ConflictCountsAsSent) {
   planned();
   meterReadings();

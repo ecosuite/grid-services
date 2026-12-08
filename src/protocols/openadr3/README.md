@@ -209,7 +209,9 @@ than 24 hours ago, are skipped too.
 Each report is due `GRID_SERVICES_OPENADR3_REPORT_SETTLE_SECONDS` after the
 intervals it covers end: 20 seconds by default, and 0 to 3600. The worker
 then waits up to 15 minutes for SolarNetwork to have the data, and sends
-what it has after that. A value it doesn't have is sent as
+what it has after that. A read from SolarNetwork that fails is retried, as
+a failed post is, rather than sent without the data. A value SolarNetwork
+doesn't have is sent as
 `DATA_QUALITY` `MISSING` with no measurement, never as a made-up 0. Good
 values carry `DATA_QUALITY` `OK`. A report for an aggregate descriptor is
 sent as resource `AGGREGATED_REPORT`.
