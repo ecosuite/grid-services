@@ -262,10 +262,18 @@ void Reporter::send(const ReportRow &row, const Program &program,
 bool Reporter::foundOnVtn(const ReportRow &row, const std::string &venName) {
   const auto listing = client_.list(
       "/reports", {{"eventID", row.programEventId}, {"clientName", venName}});
+  // Every VEN of the event uses the same names, and the VTN may not filter
+  // by client, so the report must also be this VEN's, for this event.
+  const auto is = [](const json &item, const char *name,
+                     const std::string &expected) {
+    const auto found = item.find(name);
+    return found != item.end() && found->is_string() &&
+           found->get<std::string>() == expected;
+  };
   for (const auto &item : listing.items) {
-    const auto name = item.is_object() ? item.find("reportName") : item.end();
-    if (name != item.end() && name->is_string() &&
-        name->get<std::string>() == row.reportName) {
+    if (item.is_object() && is(item, "reportName", row.reportName) &&
+        is(item, "clientName", venName) &&
+        is(item, "eventID", row.programEventId)) {
       update(row, ReportStatus::Sent, row.attempts, false, std::nullopt,
              objectId(item), "found on the VTN");
       return true;

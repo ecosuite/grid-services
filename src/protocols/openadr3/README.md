@@ -230,7 +230,9 @@ A report's `status` is:
 Other failures are retried after a minute, doubling up to 15 minutes.
 Before each post the row is marked `outcome_unknown`. While that is set,
 the worker looks for the report on the VTN with `GET /reports` before
-posting it again, so a lost answer or a crash never sends it twice.
+posting it again, so a lost answer or a crash never sends it twice. Only
+a listed report with the same `reportName`, this VEN's `clientName` and the
+same `eventID` counts.
 
 Reports are sent whatever the connection's participation and the event's
 opt, because the VTN asked for the data. They also survive unregistering:

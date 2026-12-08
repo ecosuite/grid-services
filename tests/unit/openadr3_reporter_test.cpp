@@ -557,6 +557,31 @@ TEST_F(Openadr3ReporterTest, UnknownOutcomeChecksVtnBeforeRepost) {
   EXPECT_FALSE(row().outcomeUnknown);
 }
 
+TEST_F(Openadr3ReporterTest, ReportOfAnotherVenOrEventIsNotTakenAsSent) {
+  planned();
+  meterReadings();
+  rest->queue(postReport,
+              response(503, fixtures::problem(503, "Unavailable")));
+  clock = ready;
+  ASSERT_TRUE(runDueWork());
+  ASSERT_TRUE(row().outcomeUnknown);
+
+  // Every VEN of the event uses the same report names, and this VTN does
+  // not filter by client.
+  list(listReports,
+       {fixtures::report("report-5", "event-1-d0-r0", "event-1", "other-ven"),
+        fixtures::report("report-6", "event-1-d0-r0", "event-9"),
+        fixtures::report("report-8", "event-1-d0-r0", "event-1", "other-ven")
+            .patch(json::parse(R"([{"op": "remove", "path": "/clientName"}])"))});
+  clock = ready + 60s;
+
+  EXPECT_FALSE(runDueWork());
+
+  EXPECT_EQ(rest->count(postReport), 2u) << "posted, as the VTN lacks it";
+  EXPECT_EQ(row().status, ReportStatus::Sent);
+  EXPECT_EQ(row().vtnReportId, "report-1");
+}
+
 TEST_F(Openadr3ReporterTest, ModifiedEventReplansPendingKeepsSent) {
   planned(event({perInterval()}));
   meterReadings();
