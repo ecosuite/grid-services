@@ -108,7 +108,12 @@ docker compose --profile test run --rm test                          # unit and 
 TEST_VTN_REPORT_SECONDS=5 docker compose --profile e2e run --rm e2e  # OpenADR 2.0b end-to-end tests
 docker compose --profile e2e run --rm e2e-openadr3                   # OpenADR 3 end-to-end tests
 docker compose run --rm worker grid-services keygen                  # a new worker key pair
+docker compose --profile playground up --build                       # the same stack and the playground
 ```
+
+> [!NOTE]
+> Give the [playground](test-servers/playground/README.md) a try! It's the
+> quickest way to see everything at work.
 
 | Service | Address |
 | --- | --- |
@@ -116,6 +121,7 @@ docker compose run --rm worker grid-services keygen                  # a new wor
 | OpenADR 2.0b test VTN | <http://127.0.0.1:8080> |
 | CSIP-AUS test server | <http://127.0.0.1:8081> |
 | OpenADR 3 test VTN (`test-openadr3`) | <http://127.0.0.1:8082> |
+| Playground, with its profile | <http://127.0.0.1:8083> |
 
 The compose worker sends OpenADR 3 reports 2 seconds after the data is in,
 rather than 20, so the end-to-end tests stay short.
@@ -189,7 +195,8 @@ dbmate --env=GRID_SERVICES_DATABASE_URL --migrations-dir=/app/db/migrations --no
 We deploy on Render, as `render.yaml` describes. `master` deploys to
 Production and `stage` to Test once CI passes. Test also runs the OpenADR
 2.0b test VTN and the CSIP-AUS test server. The OpenADR 3 test VTN
-(`test-openadr3`) is not in `render.yaml`; it runs only locally and in CI.
+(`test-openadr3`) and the playground are not in `render.yaml`; they run only
+locally and in CI.
 
 For each environment, once:
 
@@ -225,7 +232,7 @@ For each environment, once:
 | `src/datum`, `src/crypto` | The SolarNetwork reader, and sealed secrets |
 | `db/migrations` | The schema, as dbmate migrations |
 | `tests` | Unit tests with an in-memory store, and the Postgres integration tests |
-| `test-servers` | A test server for each protocol (`openadr2b`, `openadr3`, `csipaus`), the end-to-end suites, and the CACTUS harness |
+| `test-servers` | A test server for each protocol (`openadr2b`, `openadr3`, `csipaus`), the end-to-end suites, the playground, and the CACTUS harness |
 | `vendor` | EPRI's liboadr, the IEEE 2030.5 and CSIP-AUS bindings, and the CodeSynthesis XSD runtime. We maintain all of it ourselves |
 
 CI runs the unit, integration and end-to-end tests on every push and pull

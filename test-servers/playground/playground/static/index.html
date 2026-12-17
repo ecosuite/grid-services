@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>grid-services playground</title>
+    <link rel="icon" href="static/logo.svg" />
+    <link rel="stylesheet" href="static/style.css" />
+    <script type="module" src="static/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <img src="static/logo.svg" alt="Playground Power and Light logo" />
+      <div>
+        <h1>Playground Power &amp; Light</h1>
+        <p>A pretend utility for testing grid-services</p>
+      </div>
+      <div id="servers">
+        <table>
+          <tbody id="server-rows"></tbody>
+        </table>
+      </div>
+    </header>
+    <p class="bad" id="offline" role="alert" hidden></p>
+
+    <main>
+      <svg id="arrow" aria-hidden="true"><path></path></svg>
+
+      <section>
+        <h2>VENs</h2>
+        <table>
+          <thead id="vens-head">
+            <tr>
+              <th>Name</th>
+              <th>Protocol</th>
+              <th>Status</th>
+              <th>Last poll</th>
+              <th aria-label="Actions"></th>
+            </tr>
+          </thead>
+          <tbody id="vens"></tbody>
+        </table>
+        <form id="connect">
+          <p>
+            <label>
+              Name
+              <input
+                id="new-name"
+                required
+                maxlength="40"
+                pattern="[a-z0-9][a-z0-9\-]*"
+                size="12"
+                placeholder="site-4"
+                title="Lower-case letters, numbers and hyphens"
+              />
+            </label>
+            <select id="new-protocol" aria-label="Protocol"></select>
+            <button id="connect-button">Connect a VEN</button>
+          </p>
+          <p class="bad" id="connect-error" role="alert" hidden></p>
+        </form>
+      </section>
+
+      <section id="sending" hidden>
+        <h2 id="send-title">Send an event to <span id="to"></span></h2>
+        <form id="send">
+          <p id="presets"></p>
+          <p>
+            <select id="kind" aria-label="What to send"></select>
+            <label id="value-box">
+              <input
+                id="value"
+                type="number"
+                step="any"
+                required
+                aria-label="Value"
+              />
+              <span id="unit"></span>
+            </label>
+            <label>
+              Starts in
+              <input
+                id="start"
+                type="number"
+                min="0"
+                max="86400"
+                value="10"
+                required
+              />
+              s
+            </label>
+            <label>
+              Lasts
+              <input
+                id="length"
+                type="number"
+                min="1"
+                max="86400"
+                value="60"
+                required
+              />
+              s
+            </label>
+            <button id="send-button">Send</button>
+          </p>
+          <p class="note" id="hint"></p>
+          <p class="bad" id="send-error" role="alert" hidden></p>
+        </form>
+        <details>
+          <summary>Show the request</summary>
+          <div id="request"></div>
+        </details>
+      </section>
+
+      <section>
+        <h2>Events</h2>
+        <div class="bar">
+          <label><input type="checkbox" id="only" /> Only this VEN</label>
+          <span class="note">Click an event to see the details.</span>
+        </div>
+        <table id="events">
+          <thead>
+            <tr>
+              <th>Sent to</th>
+              <th>Utility sent</th>
+              <th>Worker understood</th>
+              <th>Came back</th>
+              <th>State</th>
+            </tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </section>
+
+      <section>
+        <h2>What the worker says</h2>
+        <ul id="log"></ul>
+        <button class="link" id="more" type="button"></button>
+      </section>
+    </main>
+  </body>
+</html>
