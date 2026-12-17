@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect x="1" y="1" width="62" height="62" fill="#0033aa"/>
+  <!-- A swing set -->
+  <path d="M9 12H55M14 12L7 55M14 12L21 55M50 12L43 55M50 12L57 55"
+        fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round"/>
+  <!-- with a light bulb for a swing -->
+  <g transform="rotate(-14 32 12)">
+    <path d="M32 12V29" stroke="#fff" stroke-width="2"/>
+    <rect x="28.5" y="27" width="7" height="6" fill="#ccc"/>
+    <path d="M28.5 33c0 3-5 4.5-5 10a8.5 8.5 0 0 0 17 0c0-5.5-5-7-5-10z" fill="#ffd21f"/>
+    <path d="M29.5 44l2.5-4 2.5 4" fill="none" stroke="#111" stroke-width="1.5"/>
+  </g>
+</svg>

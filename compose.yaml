@@ -9,12 +9,19 @@
 #   docker compose --profile e2e run --rm e2e-openadr3
 #                                               The same against the OpenADR 3
 #                                               test VTN
+#   docker compose --profile playground up --build
+#                                               The same stack and a page for
+#                                               playing with it
+#   docker compose --profile e2e run --rm e2e-playground
+#                                               A smoke test of that page's API,
+#                                               over all three protocols
 #
 # Postgres is published on 127.0.0.1:5433 so the API or psql can reach it,
 # the test VTN on 127.0.0.1:8080, the CSIP-AUS test server on
-# 127.0.0.1:8081 and the OpenADR 3 test VTN on 127.0.0.1:8082. The migrate
-# service runs the same dbmate command as a Render deploy. CACTUS runs from
-# test-servers/cactus, each test in a stack of its own.
+# 127.0.0.1:8081, the OpenADR 3 test VTN on 127.0.0.1:8082 and the playground
+# on 127.0.0.1:8083. The migrate service runs the same dbmate command as a
+# Render deploy. CACTUS runs from test-servers/cactus, each test in a stack of
+# its own.
 
 name: grid-services
 
@@ -124,6 +131,31 @@ services:
     ports:
       - "127.0.0.1:8082:8080"
 
+  # One page for playing with the worker over all three protocols, on
+  # http://127.0.0.1:8083.
+  playground:
+    profiles: ["playground", "e2e"]
+    build:
+      context: test-servers
+      dockerfile: playground/Dockerfile
+    image: grid-services-playground:latest
+    depends_on:
+      worker:
+        condition: service_started
+      test-vtn:
+        condition: service_healthy
+      test-csipaus:
+        condition: service_healthy
+      test-openadr3:
+        condition: service_healthy
+    environment:
+      PLAYGROUND_DATABASE_URL: postgresql://grid_services:grid_services@db:5432/grid_services
+      # The worker's public key, to seal the secrets it makes up.
+      PLAYGROUND_WORKER_PUBLIC_KEY: ${GRID_SERVICES_PUBLIC_KEY:-4tVVc3eYLH+j0lCc6w56DWvLLZ7qIwuecQJZFB21kmg=}
+      PLAYGROUND_LOG_LEVEL: ${PLAYGROUND_LOG_LEVEL:-info}
+    ports:
+      - "127.0.0.1:8083:8080"
+
   # Drives the worker through the database, as the API does, and the test
   # VTN through its control API, as a utility does. Each test creates its
   # own connections and deletes them afterwards.
@@ -160,6 +192,18 @@ services:
       # The worker's public key, to seal OAuth client and SolarNetwork
       # secrets for it.
       E2E_WORKER_PUBLIC_KEY: ${GRID_SERVICES_PUBLIC_KEY:-4tVVc3eYLH+j0lCc6w56DWvLLZ7qIwuecQJZFB21kmg=}
+    command: ["pytest", "e2e"]
+
+  # Sends an event over each protocol through the playground's API, and
+  # checks both sides of it.
+  e2e-playground:
+    profiles: ["e2e"]
+    image: grid-services-playground:latest
+    depends_on:
+      playground:
+        condition: service_healthy
+    environment:
+      E2E_PLAYGROUND_URL: http://playground:8080
     command: ["pytest", "e2e"]
 
   # Throwaway database for the integration tests, which drop and recreate

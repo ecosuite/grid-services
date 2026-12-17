@@ -1,0 +1,32 @@
+[project]
+name = "playground"
+version = "0.1.0"
+description = "A web page for playing with the grid-services worker over every protocol."
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "aiohttp>=3.9,<4",
+    "cryptography>=43",
+    "psycopg[binary]>=3.2,<4",
+    "pynacl>=1.5,<2",
+    "test-common",
+]
+
+[dependency-groups]
+test = [
+    "test-common[e2e]",
+    "pytest-aiohttp>=1.0,<2",
+]
+
+[tool.uv]
+default-groups = ["test"]
+package = false
+
+[tool.uv.sources]
+test-common = { path = "../common", editable = true }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra -p no:cacheprovider"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
