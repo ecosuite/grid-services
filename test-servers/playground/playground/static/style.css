@@ -1,0 +1,412 @@
+:root {
+  color-scheme: light;
+  --ink: #111;
+  --dim: #555;
+  --line: #999;
+  --head: #e8e8e8;
+  --blue: #0033aa;
+  --pick: #fff2a8;
+  --bad: #b00000;
+  --good: #006400;
+  --sans: Verdana, "DejaVu Sans", Geneva, sans-serif;
+  --mono: "DejaVu Sans Mono", Menlo, Consolas, monospace;
+}
+
+/* Basics */
+
+* {
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+body {
+  max-width: 1244px;
+  margin: 0 auto;
+  padding: 16px 48px;
+  background: #fff;
+  color: var(--ink);
+  font: 14px/1.5 var(--sans);
+}
+
+h1 {
+  margin: 0;
+  font-size: 21px;
+  line-height: 1.2;
+}
+
+h2 {
+  margin: 0 0 6px;
+  font-size: 16px;
+}
+
+p {
+  margin: 8px 0;
+}
+
+small {
+  font-size: 13px;
+}
+
+summary {
+  color: var(--blue);
+  cursor: pointer;
+}
+
+a,
+.link {
+  color: var(--blue);
+  text-decoration: underline;
+}
+
+a:hover,
+.link:hover {
+  color: var(--bad);
+}
+
+:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.dim {
+  color: var(--dim);
+}
+
+.note {
+  color: var(--dim);
+  font-style: italic;
+}
+
+.bad {
+  color: var(--bad);
+}
+
+.good {
+  color: var(--good);
+}
+
+/* Layout */
+
+header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: center;
+  padding-bottom: 10px;
+  border-bottom: 3px solid var(--ink);
+}
+
+header img {
+  flex: none;
+  width: 64px;
+  height: 64px;
+}
+
+header p {
+  margin: 2px 0 0;
+  color: var(--dim);
+  font-size: 13px;
+}
+
+main {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
+  padding-top: 16px;
+}
+
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  align-items: center;
+  margin: 0 0 8px;
+}
+
+/* From the send form to the picked VEN, in the left margin */
+#arrow {
+  position: absolute;
+  top: 0;
+  left: -44px;
+  width: 44px;
+  height: 100%;
+  fill: none;
+  stroke: var(--blue);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+/* Tables */
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+th,
+td {
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+th {
+  background: var(--head);
+  font-size: 13px;
+}
+
+tr.on td {
+  background: var(--pick);
+}
+
+#servers {
+  margin-left: auto;
+  font-size: 13px;
+}
+
+#servers table {
+  width: auto;
+}
+
+#servers td {
+  padding: 0 0 0 12px;
+  border: 0;
+}
+
+#vens tr {
+  cursor: pointer;
+}
+
+/* Forms */
+
+form p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  align-items: center;
+}
+
+form label {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+
+button:not(.link),
+input,
+select {
+  max-width: 100%;
+  padding: 5px 9px;
+  border: 1px solid #666;
+  border-radius: 0;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+}
+
+input[type="number"] {
+  width: 88px;
+}
+
+button:not(.link) {
+  background: var(--head);
+  cursor: pointer;
+}
+
+button:not(.link):hover {
+  background: var(--pick);
+}
+
+button.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+button:disabled {
+  color: var(--dim);
+  cursor: default;
+}
+
+#to {
+  padding: 1px 6px;
+  background: var(--pick);
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+}
+
+/* Events */
+
+.state {
+  font-weight: bold;
+}
+
+.active {
+  color: var(--good);
+}
+
+.refused {
+  color: var(--bad);
+}
+
+.finished,
+.cancelled,
+.superseded {
+  color: var(--dim);
+}
+
+/* JSON, with a price-tag sticker naming its protocol */
+
+.code {
+  position: relative;
+  margin: 14px 0 6px;
+  border: 1px solid var(--line);
+  font: 13px/1.6 var(--mono);
+}
+
+.code div {
+  padding: 4px 125px 4px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--head);
+  overflow-wrap: anywhere;
+}
+
+.code pre {
+  margin: 0;
+  padding: 8px 10px;
+  font: inherit;
+  overflow-x: auto;
+}
+
+.key {
+  color: var(--blue);
+}
+
+.str {
+  color: var(--good);
+}
+
+.num {
+  color: #a04000;
+}
+
+.sticker {
+  position: absolute;
+  top: -26px;
+  right: 12px;
+  display: grid;
+  place-items: center;
+  width: 104px;
+  height: 104px;
+  color: #fff;
+  font: bold 13px/1.25 var(--sans);
+  text-align: center;
+  transform: rotate(10deg);
+  pointer-events: none;
+}
+
+.sticker svg {
+  position: absolute;
+  inset: 0;
+  stroke: #fff;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  filter: drop-shadow(1px 2px 2px rgb(0 0 0 / 0.45));
+}
+
+.sticker b {
+  position: relative;
+}
+
+.openadr2b {
+  fill: #d6336c;
+}
+
+.openadr3 {
+  fill: #6f42c1;
+}
+
+.csipaus {
+  fill: #c2410c;
+}
+
+/* Activity */
+
+#log {
+  margin: 0 0 6px;
+  padding: 0;
+  list-style: none;
+}
+
+#log li {
+  padding: 2px 0;
+}
+
+/* Small screens, where each event becomes a card */
+
+@media (max-width: 640px) {
+  body {
+    padding: 16px;
+  }
+
+  #arrow {
+    display: none;
+  }
+
+  #servers {
+    margin-left: 0;
+  }
+
+  #servers td {
+    padding: 0 12px 0 0;
+  }
+
+  /* Stops iOS zooming in on a focused field */
+  input,
+  select {
+    font-size: 16px;
+  }
+
+  #vens td,
+  #vens-head th {
+    padding: 5px;
+    font-size: 13px;
+  }
+
+  #events,
+  #events tbody {
+    display: block;
+  }
+
+  #events thead {
+    display: none;
+  }
+
+  #events tr {
+    display: block;
+    margin-bottom: 10px;
+    border: 1px solid var(--line);
+  }
+
+  #events td {
+    display: block;
+    border: 0;
+  }
+
+  #events td[data-label]::before {
+    content: attr(data-label) ": ";
+    color: var(--dim);
+  }
+}
