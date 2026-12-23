@@ -2,7 +2,8 @@
 
 For each `openadr2b` connection the worker acts as a virtual VEN. It uses
 simple HTTP pull, profile 2.0b, and is built on EPRI's liboadr. XML
-signatures aren't supported.
+signatures aren't supported.  If you are looking for OpenADR 3 support,
+please go [here](https://github.com/ecosuite/grid-services/tree/master/src/protocols/openadr3).
 
 ## Settings
 
