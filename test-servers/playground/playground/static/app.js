@@ -1,5 +1,6 @@
 // The page's state, and what its controls do.
 
+import { fill, flash, ripple, travel } from "./motion.js";
 import { PROTOCOLS } from "./protocols.js";
 import {
   emptyRow,
@@ -27,6 +28,10 @@ let trouble = null; // {event, message}, from a button in an event's details.
 let showAllActivity = false;
 let sending = false;
 const busy = {}; // What is being done to a VEN, by name.
+const polls = {}; // When each VEN last polled, by name, in ms since 1970.
+let fresh = { vens: new Set(), events: new Set(), activity: new Set() };
+// What some cells said, to light them up when it changes.
+const said = { vens: new Map(), rows: new Map() };
 
 const currentVen = () => state.vens.find((ven) => ven.name === picked);
 const isUp = (protocol) =>
@@ -82,6 +87,7 @@ function draw() {
   drawActivity();
   $("send-button").disabled = sending || !currentVen()?.send_path;
   drawArrow();
+  setTimers();
 }
 
 function drawVens() {
@@ -89,6 +95,8 @@ function drawVens() {
     venRow(ven, i, { picked: ven.name === picked, busy: busy[ven.name] }),
   );
   put("vens", rows.join("") || emptyRow("No VENs yet. Connect one below."));
+  // The status, the third cell.
+  lightUp("vens", "ven", fresh.vens, (row) => [row.cells[2]]);
   // These change every second, so they are kept out of the rows.
   state.vens.forEach((ven, i) => {
     $(`poll-${i}`).textContent = lastPoll(ven);
@@ -110,6 +118,8 @@ function drawEvents() {
       });
     });
   put("rows", rows.join("") || emptyRow("No events yet."));
+  // What the worker understood, what came back and the state.
+  lightUp("rows", "event", fresh.events, (row) => [...row.cells].slice(2));
 }
 
 function drawActivity() {
@@ -117,18 +127,93 @@ function drawActivity() {
     ? state.activity
     : state.activity.slice(0, RECENT);
   put("log", lines.map(logLine).join(""));
+  for (const line of $("log").children) {
+    if (fresh.activity.has(line.dataset.id)) flash(line);
+  }
+  fresh.activity.clear();
   $("more").hidden = state.activity.length <= RECENT;
   $("more").textContent = showAllActivity
     ? "Show fewer"
     : `Show all ${state.activity.length}`;
 }
 
+// Lights up the rows in `fresh`, and the cells of other rows whose text
+// changed. Each row has its key in data-`key`. Only rows with more than one
+// cell count, so not an event's details.
+function lightUp(id, key, fresh, cellsOf) {
+  for (const row of $(id).rows) {
+    const name = row.dataset[key];
+    if (!name || row.cells.length < 2) continue;
+    const cells = cellsOf(row);
+    const texts = cells.map((cell) => cell.textContent);
+    const before = said[id].get(name);
+    if (fresh.has(name)) [...row.cells].forEach(flash);
+    else if (before)
+      cells.forEach((cell, i) => texts[i] !== before[i] && flash(cell));
+    said[id].set(name, texts);
+  }
+  fresh.clear();
+}
+
+// Sets the bars going: each event's time, and each VEN's time to its next
+// poll. A poll that just happened sends a ring out from the VEN.
+function setTimers() {
+  for (const bar of document.querySelectorAll("[data-from]")) {
+    fill(bar, Number(bar.dataset.from), Number(bar.dataset.to));
+  }
+  for (const bar of document.querySelectorAll("[data-poll]")) {
+    const poll = polls[bar.dataset.poll];
+    bar.parentElement.hidden = !poll?.every;
+    if (poll?.every) fill(bar, poll.at, poll.at + poll.every * 1000);
+  }
+  for (const row of $("vens").rows) {
+    const poll = polls[row.dataset.ven];
+    if (!poll?.new) continue;
+    ripple(row.querySelector(".beat"));
+    poll.new = false;
+  }
+}
+
+// What changed since the last refresh: new VENs, events and activity, and
+// polls. Nothing is new on the first.
+function notice(next) {
+  const first = !state.servers.length;
+  const keys = (list, keyOf) => new Set(list.map(keyOf));
+  const added = (list, before, keyOf) =>
+    new Set(first ? [] : list.map(keyOf).filter((key) => !before.has(key)));
+  fresh = {
+    vens: added(
+      next.vens,
+      keys(state.vens, (ven) => ven.name),
+      (ven) => ven.name,
+    ),
+    events: added(next.events, keys(state.events, eventKey), eventKey),
+    activity: added(
+      next.activity,
+      keys(state.activity, (line) => String(line.id)),
+      (line) => String(line.id),
+    ),
+  };
+  for (const ven of next.vens) {
+    if (ven.polled_seconds_ago === null) continue;
+    const at = Date.now() - ven.polled_seconds_ago * 1000;
+    const poll = polls[ven.name];
+    // The time moves a little with each answer, so only a jump is a new poll.
+    if (!poll || at > poll.at + 1000) {
+      polls[ven.name] = { at, every: ven.poll_seconds, new: Boolean(poll) };
+    } else {
+      poll.every = ven.poll_seconds;
+    }
+  }
+}
+
 // A hand-drawn arrow up the left margin, from the form to the picked VEN.
 function drawArrow() {
-  const path = $("arrow").firstElementChild;
+  const [shaft, head] = $("arrow").querySelectorAll("path");
   const row = $("vens").querySelector(".on");
   if (!row) {
-    path.setAttribute("d", "");
+    shaft.setAttribute("d", "");
+    head.setAttribute("d", "");
     return;
   }
   const top = $("arrow").getBoundingClientRect().top;
@@ -139,13 +224,16 @@ function drawArrow() {
   const from = middle($("send-title"));
   const to = middle(row);
   const gap = from - to;
-  path.setAttribute(
+  shaft.setAttribute(
     "d",
     `M38 ${from + 1}
      C27 ${from + 5} 15 ${from - 3} 11 ${from - gap * 0.22}
      S15 ${from - gap * 0.45} 11 ${from - gap * 0.6}
-     S8 ${to + 5} 39 ${to}
-     M29 ${to - 7} Q35 ${to - 4} 39.5 ${to} Q34 ${to + 3} 31 ${to + 9}`,
+     S8 ${to + 5} 39 ${to}`,
+  );
+  head.setAttribute(
+    "d",
+    `M29 ${to - 7} Q35 ${to - 4} 39.5 ${to} Q34 ${to + 3} 31 ${to + 9}`,
   );
 }
 
@@ -232,6 +320,7 @@ async function refresh() {
         next.vens.splice(i, 0, ven);
       }
     });
+    notice(next);
     state = next;
     say("offline");
     if (currentVen()) {
@@ -319,6 +408,8 @@ $("send").onsubmit = async (submit) => {
   sending = true;
   say("send-error");
   draw();
+  // The event on its way, up the arrow to the VEN.
+  travel($("arrow").querySelector("circle"), $("arrow").querySelector("path"));
   try {
     await api("POST", venPath(picked, "/events"), requestBody());
     open = null;

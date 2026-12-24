@@ -8,6 +8,7 @@
   --pick: #fff2a8;
   --bad: #b00000;
   --good: #006400;
+  --flash: #ffd84d;
   --sans: Verdana, "DejaVu Sans", Geneva, sans-serif;
   --mono: "DejaVu Sans Mono", Menlo, Consolas, monospace;
 }
@@ -352,6 +353,101 @@ button:disabled {
 
 #log li {
   padding: 2px 0;
+}
+
+/* Motion, set going by motion.js. Only transform and opacity move. */
+
+/* A light behind what just changed */
+#vens td,
+#rows td[data-label],
+#log li {
+  position: relative;
+  z-index: 0;
+}
+
+#vens td::after,
+#rows td[data-label]::after,
+#log li::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--flash);
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* A VEN's polls: a ring for each, and a bar filling up to the next */
+.beat {
+  position: relative;
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--blue);
+  vertical-align: 1px;
+}
+
+.beat::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 1.5px solid var(--blue);
+  border-radius: 50%;
+  opacity: 0;
+}
+
+.timer,
+.timeline {
+  display: flex;
+  max-width: 180px;
+  margin-top: 4px;
+  overflow: hidden;
+}
+
+.timer {
+  height: 3px;
+  background: var(--head);
+}
+
+.timer i,
+.timeline i {
+  display: block;
+  flex: 1;
+  background: var(--blue);
+  transform: scaleX(0);
+  transform-origin: left;
+}
+
+/* An event's time: waiting to start, then running */
+.timeline {
+  height: 6px;
+  border: 1px solid var(--line);
+}
+
+.timeline span {
+  display: flex;
+}
+
+.waiting {
+  background: var(--head);
+}
+
+.running {
+  flex: 1;
+  background: #d4ead4;
+}
+
+.running i {
+  background: var(--good);
+}
+
+/* An event on its way up the arrow */
+#arrow circle {
+  fill: var(--blue);
+  stroke: none;
+  opacity: 0;
 }
 
 /* Small screens, where each event becomes a card */

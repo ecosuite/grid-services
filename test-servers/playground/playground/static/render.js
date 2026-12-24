@@ -107,7 +107,7 @@ export function venRow(ven, index, { picked, busy }) {
     <td><button class="link" id="ven-${index}" aria-pressed="${picked}">${name}</button></td>
     <td>${PROTOCOLS[ven.protocol].name}</td>
     <td>${venStatus(ven, busy)}</td>
-    <td id="poll-${index}"></td>
+    <td><span class="beat" aria-hidden="true"></span><span id="poll-${index}"></span>${pollTimer(ven.name)}</td>
     <td>${action("reset", "Reset")} ${action("remove", "Remove")}</td>
   </tr>`;
 }
@@ -118,8 +118,30 @@ export function lastPoll(ven) {
   return ven.poll_seconds ? `${ago}, every ${ven.poll_seconds} s` : ago;
 }
 
-export function logLine({ at, ven, message }) {
-  return `<li><span class="dim">${clock(at)}</span> <b>${esc(ven)}</b> ${esc(message)}</li>`;
+export function logLine({ id, at, ven, message }) {
+  return `<li data-id="${esc(id)}"><span class="dim">${clock(at)}</span> <b>${esc(ven)}</b> ${esc(message)}</li>`;
+}
+
+// Timers, which app.js sets going
+
+// Fills up until the VEN's next poll. It stays hidden if the poll interval is
+// not known.
+const pollTimer = (ven) =>
+  `<span class="timer" aria-hidden="true" hidden><i data-poll="${esc(ven)}"></i></span>`;
+
+// An event's time, from when it was sent: waiting to start, then running.
+function timeline(event) {
+  const live = event.state === "upcoming" || event.state === "active";
+  if (!live || !event.end) return "";
+  const start = Date.parse(event.start);
+  const end = Date.parse(event.end);
+  const sent = Math.min(Date.parse(event.sent_at), start);
+  if (!(end > start)) return "";
+  const waiting = ((start - sent) / (end - sent)) * 100;
+  return `<span class="timeline" aria-hidden="true">
+    <span class="waiting" style="width: ${waiting.toFixed(2)}%"><i data-from="${sent}" data-to="${start}"></i></span>
+    <span class="running"><i data-from="${start}" data-to="${end}"></i></span>
+  </span>`;
 }
 
 // Events
@@ -142,7 +164,7 @@ function workerUnderstood(event) {
     if (event.state === "cancelled") return note("cancelled before it polled");
     if (event.state === "finished")
       return note("it was over before the next poll");
-    return note("waiting for the next poll");
+    return note("waiting for the next poll") + pollTimer(event.ven);
   }
   if (event.withdrawn) return "cancelled";
   if (event.state === "cancelled")
@@ -225,7 +247,7 @@ export function eventRows(event, view) {
     <td data-label="Utility sent">${utilitySent(event, view.open)}</td>
     <td data-label="Worker understood">${workerUnderstood(event)}</td>
     <td data-label="Came back">${cameBack(event, view)}</td>
-    <td data-label="State"><span class="state ${esc(event.state)}">${esc(event.state)}</span></td>
+    <td data-label="State"><span class="state ${esc(event.state)}">${esc(event.state)}</span>${timeline(event)}</td>
   </tr>`;
   return view.open ? row + eventDetails(event, view) : row;
 }
